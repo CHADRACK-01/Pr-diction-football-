@@ -95,7 +95,8 @@ from core.securite import verifier_token_admin
 
 
 def _secret_ok():
-    fourni = request.args.get("secret") or request.headers.get("X-Admin-Secret")
+    # En-tête uniquement : un secret dans l'adresse finirait dans les journaux du serveur.
+    fourni = request.headers.get("X-Admin-Secret")
     return verifier_token_admin(fourni)
 
 

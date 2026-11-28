@@ -82,3 +82,56 @@ def lancer_import_config(env):
     return lancer_code_config(
         env, "import config; config.verifier_configuration()"
     )
+
+
+# ---------------------------------------------------------------------------
+# Isolation des faux modules : plusieurs fichiers de test remplacent users.db,
+# core.utils.logs, etc. dans sys.modules au moment de leur import. Sans remise
+# en état, ces faux modules cassaient les fichiers de test suivants.
+# ---------------------------------------------------------------------------
+import pytest
+
+_PREFIXES_PROJET = ("users", "core", "telegram_bot", "config", "scripts", "ai_dev", "entrainement", "app")
+
+
+def _est_module_projet(nom):
+    return any(nom == p or nom.startswith(p + ".") for p in _PREFIXES_PROJET)
+
+
+_ETATS_PAR_FICHIER = {}
+
+
+def _etat_projet():
+    return {k: v for k, v in sys.modules.items() if _est_module_projet(k)}
+
+
+def _restaurer(etat):
+    for nom in [k for k in sys.modules if _est_module_projet(k)]:
+        if nom not in etat:
+            del sys.modules[nom]
+    sys.modules.update(etat)
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_make_collect_report(collector):
+    if not isinstance(collector, pytest.Module):
+        yield
+        return
+    avant = _etat_projet()
+    yield
+    # Mémorise les modules (vrais ou faux) vus par ce fichier, puis remet l'état d'origine.
+    _ETATS_PAR_FICHIER[collector.nodeid] = _etat_projet()
+    _restaurer(avant)
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_protocol(item, nextitem):
+    module = item.getparent(pytest.Module)
+    etat = _ETATS_PAR_FICHIER.get(module.nodeid) if module else None
+    if etat is None:
+        yield
+        return
+    avant = _etat_projet()
+    _restaurer(etat)
+    yield
+    _restaurer(avant)

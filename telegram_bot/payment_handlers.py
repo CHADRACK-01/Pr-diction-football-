@@ -92,6 +92,22 @@ def _montant_cdf(abo_key):
     return int(abo["prix_stars"]) * TAUX_CDF_PAR_STAR
 
 
+def _verifier_paiement_stars(user_id, payload, devise, montant):
+    """Retourne (abo_key, None) si le paiement est conforme, sinon (None, raison)."""
+    # Format créé par envoyer_facture : abo_<abo_key>_<user_id>
+    prefixe, _, reste = (payload or "").partition("_")
+    abo_key, _, uid = reste.rpartition("_")
+    if prefixe != "abo" or uid != str(user_id):
+        return None, "payload"
+    if abo_key not in ABONNEMENTS:
+        return None, "abonnement"
+    if devise != "XTR":
+        return None, "devise"
+    if montant != ABONNEMENTS[abo_key]["prix_stars"]:
+        return None, "montant"
+    return abo_key, None
+
+
 def enregistrer_payment_handlers(bot):
 
     # =========================================================
@@ -499,8 +515,15 @@ def enregistrer_payment_handlers(bot):
 
     @bot.pre_checkout_query_handler(func=lambda query: True)
     def process_pre_checkout(pre_checkout_query):
+        # Vérifie AVANT que le client soit débité : sinon il paierait sans recevoir de Premium.
         try:
-            bot.answer_pre_checkout_query(pre_checkout_query.id, ok=True)
+            q = pre_checkout_query
+            _, raison = _verifier_paiement_stars(q.from_user.id, q.invoice_payload, q.currency, q.total_amount)
+            if raison:
+                log_warning(f"Pré-paiement refusé ({raison})", "PAIEMENT", extra={"payload": (q.invoice_payload or "")[:50]})
+                bot.answer_pre_checkout_query(q.id, ok=False, error_message="Paiement invalide. Relance l'achat depuis le menu Premium.")
+            else:
+                bot.answer_pre_checkout_query(q.id, ok=True)
         except Exception as e:
             log_error(f"Erreur pre_checkout_query", "PAIEMENT", exception=e)
 
@@ -516,30 +539,24 @@ def enregistrer_payment_handlers(bot):
             payment = message.successful_payment
             payload = payment.invoice_payload or ""
 
-            if f"_{user_id}" not in payload:
-                log_error(f"Payload de paiement ne correspond pas à l'utilisateur", "PAIEMENT", user_context=ctx, extra={"payload": payload[:50]})
-                bot.send_message(user_id, "⚠️ Erreur : payload invalide. Contacte l'admin.")
+            abo_key, raison = _verifier_paiement_stars(user_id, payload, payment.currency, payment.total_amount)
+            if raison:
+                log_error(f"Paiement Stars non conforme ({raison})", "PAIEMENT", user_context=ctx, extra={"payload": payload[:50], "charge": payment.telegram_payment_charge_id})
+                bot.send_message(user_id, "⚠️ Paiement reçu mais non conforme. Contacte l'admin avec ce numéro : " + str(payment.telegram_payment_charge_id))
                 return
-
-            if payment.currency != "XTR":
-                log_error(f"Devise inattendue : {payment.currency}", "PAIEMENT", user_context=ctx)
-                bot.send_message(user_id, "⚠️ Erreur : devise invalide.")
-                return
-
-            parts = payload.split("_")
-            abo_key = parts[1] if len(parts) >= 2 else "mensuel"
-            if abo_key not in ABONNEMENTS:
-                abo_key = "mensuel"
 
             abo = ABONNEMENTS[abo_key]
-            if payment.total_amount != abo["prix_stars"]:
-                log_error(f"Montant incorrect : {payment.total_amount} != {abo['prix_stars']}", "PAIEMENT", user_context=ctx, extra={"abo": abo_key})
-                bot.send_message(user_id, "⚠️ Le montant payé ne correspond pas.")
-                return
-
             duree = abo["duree_jours"]
-            expiration = (datetime.now() + timedelta(days=duree)).strftime("%Y-%m-%d %H:%M")
-            set_premium(user_id, expiration)
+            # Cumule avec le Premium restant et ne crédite qu'une fois par paiement Telegram.
+            resultat = crediter_premium(f"stars:{payment.telegram_payment_charge_id}", user_id, duree, "stars")
+            if resultat == "deja":
+                return
+            if resultat == "echec":
+                log_error("Paiement Stars reçu mais crédit Premium échoué", "PAIEMENT", user_context=ctx, extra={"charge": payment.telegram_payment_charge_id})
+                bot.send_message(user_id, "⚠️ Paiement reçu mais Premium non activé (erreur technique). Contacte l'admin avec ce numéro : " + str(payment.telegram_payment_charge_id))
+                return
+            info = get_user_info(user_id) or {}
+            expiration = info.get("date_expiration", "") if isinstance(info, dict) else ""
 
             bot.send_message(
                 user_id,

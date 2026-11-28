@@ -205,6 +205,30 @@ def refuser_demande(demande_id, admin_id):
     return True
 
 
+
+def reouvrir_demande(demande_id):
+    """Remet en attente une demande validée dont le crédit Premium a échoué (atomique)."""
+    if not isinstance(demande_id, int):
+        return False
+    rowcount = db_execute(
+        """
+        UPDATE paiements_attente
+        SET statut = 'en_attente', date_validation = NULL, admin_id = NULL
+        WHERE id = ? AND statut = 'valide'
+        """,
+        params=[demande_id],
+        db_context={"table": "paiements_attente", "operation": "reouvrir"},
+    )
+    if not rowcount:
+        log_error(
+            message="Impossible de remettre la demande en attente",
+            module="PAIEMENTS",
+            extra={"demande_id": demande_id},
+        )
+        return False
+    log_info(f"Demande #{demande_id} remise en attente", "PAIEMENTS", extra={"demande_id": demande_id})
+    return True
+
 def compter_demandes_en_attente():
     """Compte les demandes en attente."""
     row = db_fetchone(
@@ -400,6 +424,32 @@ def utiliser_code(code, user_id):
     )
     return {"jours": jours}
 
+
+
+def liberer_code(code, user_id):
+    """Annule l'utilisation d'un code Premium par user_id quand le crédit a échoué (atomique)."""
+    if not code or not isinstance(code, str):
+        return False
+    code = code.strip().upper()
+    rowcount = db_execute(
+        """
+        UPDATE codes_premium
+        SET utilise = 0, utilise_par = NULL, date_utilisation = NULL
+        WHERE code = ? AND utilise = 1 AND utilise_par = ?
+        """,
+        params=[code, user_id],
+        db_context={"table": "codes_premium", "operation": "liberer"},
+    )
+    if not rowcount:
+        log_error(
+            message="Impossible de libérer le code Premium",
+            module="PAIEMENTS",
+            user_context={"user_id": user_id},
+            extra={"code": code},
+        )
+        return False
+    log_info("Code Premium libéré", "PAIEMENTS", user_context={"user_id": user_id}, extra={"code": code})
+    return True
 
 def get_codes_disponibles(limite=50):
     """Récupère les codes non utilisés."""
