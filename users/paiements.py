@@ -205,6 +205,54 @@ def refuser_demande(demande_id, admin_id):
     return True
 
 
+def reouvrir_demande(demande_id):
+    """
+    Remet une demande validée en attente (rollback si le crédit Premium échoue).
+    ATOMIQUE : ne remet en attente que si statut='valide'.
+    Retourne True si la remise en attente a eu lieu, False sinon.
+    """
+    if not isinstance(demande_id, int):
+        log_warning(
+            message="Paramètres invalides pour reouvrir_demande",
+            module="PAIEMENTS",
+            extra={"demande_id": demande_id},
+        )
+        return False
+
+    rowcount = db_execute(
+        """
+        UPDATE paiements_attente
+        SET statut = 'en_attente', date_validation = NULL, admin_id = NULL
+        WHERE id = ? AND statut = 'valide'
+        """,
+        params=[demande_id],
+        db_context={"table": "paiements_attente", "operation": "reouvrir"},
+    )
+
+    if rowcount is None:
+        log_error(
+            message="Erreur DB lors de la réouverture de la demande",
+            module="PAIEMENTS",
+            extra={"demande_id": demande_id},
+        )
+        return False
+
+    if rowcount == 0:
+        log_warning(
+            message="Réouverture impossible (déjà en attente ou inexistante)",
+            module="PAIEMENTS",
+            extra={"demande_id": demande_id},
+        )
+        return False
+
+    log_info(
+        f"Demande #{demande_id} remise en attente",
+        "PAIEMENTS",
+        extra={"demande_id": demande_id},
+    )
+    return True
+
+
 def compter_demandes_en_attente():
     """Compte les demandes en attente."""
     row = db_fetchone(
@@ -399,6 +447,60 @@ def utiliser_code(code, user_id):
         extra={"code": code, "jours": jours},
     )
     return {"jours": jours}
+
+
+def liberer_code(code, user_id):
+    """
+    Libère un code Premium consommé par erreur (rollback si le crédit échoue).
+    ATOMIQUE : ne libère que si le code est bien marqué utilisé par cet utilisateur.
+    Retourne True si la libération a eu lieu, False sinon.
+    """
+    if not code or not isinstance(code, str) or not isinstance(user_id, int):
+        log_warning(
+            message="Paramètres invalides pour liberer_code",
+            module="PAIEMENTS",
+            user_context={"user_id": user_id},
+            extra={"code": code},
+        )
+        return False
+
+    code = code.strip().upper()
+
+    rowcount = db_execute(
+        """
+        UPDATE codes_premium
+        SET utilise = 0, utilise_par = NULL, date_utilisation = NULL
+        WHERE code = ? AND utilise = 1 AND utilise_par = ?
+        """,
+        params=[code, user_id],
+        db_context={"table": "codes_premium", "operation": "liberer"},
+    )
+
+    if rowcount is None:
+        log_error(
+            message="Erreur DB lors de la libération du code",
+            module="PAIEMENTS",
+            user_context={"user_id": user_id},
+            extra={"code": code},
+        )
+        return False
+
+    if rowcount == 0:
+        log_warning(
+            message="Libération impossible (code non utilisé par cet utilisateur)",
+            module="PAIEMENTS",
+            user_context={"user_id": user_id},
+            extra={"code": code},
+        )
+        return False
+
+    log_info(
+        f"Code Premium {code} libéré pour {user_id}",
+        "PAIEMENTS",
+        user_context={"user_id": user_id},
+        extra={"code": code},
+    )
+    return True
 
 
 def get_codes_disponibles(limite=50):
