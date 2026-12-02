@@ -17,8 +17,8 @@ def _formater_bulletin_premium(resultat, langue="fr"):
         label_dc, proba_dc = max([("1X", dc_1x), ("X2", dc_x2), ("12", dc_12)], key=lambda x: x[1])
         phrase_conseil = traduire_pari(h, a, label_dc)
 
-        btts = resultat.get('btts_yes', 0.5)
-        over = resultat.get('over_25', 0.5)
+        btts = resultat.get('btts_yes')
+        over = resultat.get('over_25')
         top_scores = resultat.get('top_scores', [])
         h2h = resultat.get('h2h')
         analyse = resultat.get('analyse_pari')
@@ -35,8 +35,18 @@ def _formater_bulletin_premium(resultat, langue="fr"):
         txt += f"• {a} gagne : {round(p_a*100, 1)}%\n\n"
 
         txt += f"🎯 <b>AUTRES OPTIONS :</b>\n"
-        txt += f"• Les deux marquent : {'Oui' if btts > 0.5 else 'Non'} ({round(btts*100,1)}%)\n"
-        txt += f"• Plus de 2.5 buts : {'Oui' if over > 0.5 else 'Non'} ({round(over*100,1)}%)\n\n"
+        if btts is None:
+            txt += f"• Les deux marquent : non disponible\n"
+        elif btts > 0.5:
+            txt += f"• Les deux marquent : Oui ({round(btts*100,1)}%)\n"
+        else:
+            txt += f"• Les deux marquent : Non ({round((1-btts)*100,1)}%)\n"
+        if over is None:
+            txt += f"• Plus de 2.5 buts : non disponible\n\n"
+        elif over > 0.5:
+            txt += f"• Plus de 2.5 buts : Oui ({round(over*100,1)}%)\n\n"
+        else:
+            txt += f"• Plus de 2.5 buts : Non ({round((1-over)*100,1)}%)\n\n"
 
         if top_scores:
             txt += f"🔮 <b>SCORES EXACTS PROBABLES :</b>\n"

@@ -133,6 +133,14 @@ class TestPoisson:
         assert "btts_non" in res
         assert abs(res["btts_oui"] + res["btts_non"] - 1.0) < 1e-9
 
+    def test_proba_btts_ne_leve_pas_exception(self):
+        # Régression : proba_btts renvoie un dict, l'appelant doit utiliser
+        # la clé "btts_oui" et non multiplier le dict directement par 100.
+        res = proba_btts(1.5, 1.2)
+        assert isinstance(res, dict)
+        pourcentage = round(res["btts_oui"] * 100, 1)
+        assert 0.0 <= pourcentage <= 100.0
+
     def test_top_scores(self):
         scores = top_scores(1.5, 1.2, top=3)
         assert len(scores) == 3
@@ -311,3 +319,68 @@ class TestConfigAdaptateurs:
         with patch.dict("os.environ", {"TELEGRAM_TOKEN": "", "CANAL_ID": ""}, clear=True):
             cfg = charger_config_adaptateurs()
             assert cfg.reseaux_sociaux_configurés() is False
+
+
+# ---------------------------------------------------------------------------
+# Tests de non-régression des prédictions
+# ---------------------------------------------------------------------------
+
+class _ModeleFactice:
+    """Modèle minimal exposant predict_proba et classes_."""
+
+    def __init__(self, probas):
+        self.classes_ = ["H", "D", "A"]
+        self._probas = list(probas)
+
+    def predict_proba(self, X):
+        return [self._probas]
+
+
+def _patch_prediction(monkeypatch, probas):
+    """Prépare un predire_match_v2 sans dépendance externe ni modèle lourd."""
+    from core.predictions import nouveau_prediction as npv2
+
+    feats = {"bm_h": 1.5, "bm_a": 1.2, "be_h": 1.0, "be_a": 0.8}
+    monkeypatch.setattr(
+        npv2,
+        "global_model_data",
+        {"models": {"1N2": _ModeleFactice(probas)}, "features": list(feats)},
+    )
+    monkeypatch.setattr(npv2, "_get_team_features", lambda h, a: dict(feats))
+    monkeypatch.setattr(npv2, "_get_h2h", lambda h, a: None)
+    monkeypatch.setattr(npv2, "_probas_1n2", lambda modele, X: tuple(probas))
+    return npv2
+
+
+class TestPredictionsRegression:
+    def test_modele_btts_absent_ne_force_pas_50(self, monkeypatch):
+        npv2 = _patch_prediction(monkeypatch, (0.5, 0.3, 0.2))
+        resultat = npv2.predire_match_v2("Equipe A", "Equipe B")
+        assert resultat["over_25"] is None
+        assert resultat["btts_yes"] is None
+
+    def test_value_bet_retenu_meilleure_ev_plutot_que_favori(self, monkeypatch):
+        npv2 = _patch_prediction(monkeypatch, (0.6, 0.25, 0.15))
+        resultat = npv2.predire_match_v2(
+            "Equipe A",
+            "Equipe B",
+            cotes_book={"h": 1.5, "d": 3.0, "a": 10.0},
+        )
+        analyse = resultat["analyse_pari"]
+        assert analyse is not None
+        # Le favori (Domicile) n'est pas un value bet : c'est l'Extérieur
+        # (plus forte EV) qui doit être retenu.
+        assert analyse["label"] == "2 (Extérieur)"
+        assert analyse["is_value"] is True
+
+    def test_value_bet_repli_sur_le_favori_si_aucun_value_bet(self, monkeypatch):
+        npv2 = _patch_prediction(monkeypatch, (0.6, 0.25, 0.15))
+        resultat = npv2.predire_match_v2(
+            "Equipe A",
+            "Equipe B",
+            cotes_book={"h": 1.3, "d": 3.2, "a": 5.0},
+        )
+        analyse = resultat["analyse_pari"]
+        assert analyse is not None
+        assert analyse["label"] == "1 (Domicile)"
+        assert analyse["is_value"] is False
