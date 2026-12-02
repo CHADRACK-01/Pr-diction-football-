@@ -284,8 +284,9 @@ def enregistrer_payment_handlers(bot):
         if abo_key not in ABONNEMENTS:
             abo_key = "journalier"
             
-        numero = session.get("numero", "Non fourni")
-        reference = session.get("reference", "Non fournie")
+        # Saisie client : échappée et bornée avant insertion dans le HTML admin
+        numero = _echapper_champ_admin(session.get("numero", "Non fourni"), 32)
+        reference = _echapper_champ_admin(session.get("reference", "Non fournie"), 64)
         abo = ABONNEMENTS[abo_key]
         montant = _montant_cdf(abo_key)
 
@@ -501,6 +502,41 @@ def enregistrer_payment_handlers(bot):
 
     @bot.pre_checkout_query_handler(func=lambda query: True)
     def process_pre_checkout(pre_checkout_query):
+        from telegram_bot.payments.validation import PaiementInvalide, valider_paiement_stars
+
+        user_id = pre_checkout_query.from_user.id
+
+        # Le contrôle Stars doit passer AVANT le débit : payload, devise XTR
+        # et montant attendu sont validés ici, sinon le paiement est refusé.
+        try:
+            valider_paiement_stars(pre_checkout_query, ABONNEMENTS, user_id)
+        except PaiementInvalide as e:
+            log_warning(
+                "Pre-checkout Stars refusé",
+                "PAIEMENT",
+                extra={"raison": str(e), "user_id": user_id},
+            )
+            try:
+                bot.answer_pre_checkout_query(
+                    pre_checkout_query.id,
+                    ok=False,
+                    error_message="Paiement refusé : informations invalides.",
+                )
+            except Exception as notify_error:
+                log_error("Impossible de refuser le pre_checkout", "PAIEMENT", exception=notify_error)
+            return
+        except Exception as e:
+            log_error("Erreur pre_checkout_query", "PAIEMENT", exception=e)
+            try:
+                bot.answer_pre_checkout_query(
+                    pre_checkout_query.id,
+                    ok=False,
+                    error_message="Paiement indisponible, réessaie plus tard.",
+                )
+            except Exception as notify_error:
+                log_error("Impossible de refuser le pre_checkout", "PAIEMENT", exception=notify_error)
+            return
+
         try:
             bot.answer_pre_checkout_query(pre_checkout_query.id, ok=True)
         except Exception as e:
@@ -517,13 +553,8 @@ def enregistrer_payment_handlers(bot):
         try:
             payment = message.successful_payment
 
-            from telegram_bot.payments.validation import PaiementInvalide, valider_paiement_stars
-            try:
-                paiement = valider_paiement_stars(payment, ABONNEMENTS, user_id)
-            except PaiementInvalide as e:
-                log_error("Paiement Telegram Stars invalide", "PAIEMENT", user_context=ctx, extra={"raison": str(e)})
-                bot.send_message(user_id, "⚠️ Paiement invalide. Contacte l’admin.")
-                return
+            from telegram_bot.payments.validation import valider_paiement_stars
+            paiement = valider_paiement_stars(payment, ABONNEMENTS, user_id)
 
             abo = ABONNEMENTS[paiement.abo_key]
             duree = paiement.duree_jours
@@ -556,3 +587,16 @@ def enregistrer_payment_handlers(bot):
                 bot.send_message(user_id, "❌ Une erreur est survenue lors du paiement.")
             except Exception as notification_error:
                 log_warning("Impossible d'envoyer l'erreur de paiement à l'utilisateur", "PAIEMENT", user_context=ctx, exception=notification_error)
+
+
+def _echapper_champ_admin(valeur, max_len):
+    """Échappe une saisie client destinée à un message HTML admin.
+
+    Le texte est d'abord tronqué à ``max_len`` caractères puis échappé
+    (``<``, ``>``, ``&``) pour qu'une saisie client ne puisse injecter de
+    balises ni de lien trompeur dans la légende envoyée aux administrateurs.
+    """
+    from core.securite import nettoyer_html
+
+    texte = "" if valeur is None else str(valeur)
+    return nettoyer_html(texte[:max_len])

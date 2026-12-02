@@ -157,7 +157,7 @@ def executer_action(bot, call, data, user_id):
                     call.message.chat.id,
                     f"Envoie la nouvelle valeur pour {cle} :\n\n/annuler pour annuler.",
                 )
-                bot.register_next_step_handler(msg, lambda m: _traiter_param(bot, m, ADMIN_SESSIONS))
+                bot.register_next_step_handler(msg, _verifier_admin_session(bot, _traiter_param))
             except Exception as e:
                 log_error(message="Impossible d'enregistrer handler param", module="ADMIN", user_context=ctx, exception=e)
 
@@ -177,12 +177,12 @@ def executer_action(bot, call, data, user_id):
                 call.message.chat.id,
                 "Format : ID jours\nExemple : 123456789 30",
             )
-            bot.register_next_step_handler(msg, lambda m: _traiter_add_premium(bot, m, ADMIN_SESSIONS))
+            bot.register_next_step_handler(msg, _verifier_admin_session(bot, _traiter_add_premium))
 
         elif data == "admin_remove_premium":
             ADMIN_SESSIONS[user_id] = {"action": "remove_premium"}
             msg = bot.send_message(call.message.chat.id, "Envoie l'ID utilisateur :")
-            bot.register_next_step_handler(msg, lambda m: _traiter_remove_premium(bot, m, ADMIN_SESSIONS))
+            bot.register_next_step_handler(msg, _verifier_admin_session(bot, _traiter_remove_premium))
 
         elif data in ("admin_gen_10", "admin_gen_30", "admin_gen_90"):
             jours = int(data.split("_")[-1])
@@ -199,7 +199,7 @@ def executer_action(bot, call, data, user_id):
         elif data == "admin_gen_custom":
             ADMIN_SESSIONS[user_id] = {"action": "gen_custom"}
             msg = bot.send_message(call.message.chat.id, "Envoie : jours quantite\nExemple : 30 20")
-            bot.register_next_step_handler(msg, lambda m: _traiter_gen_custom(bot, m, ADMIN_SESSIONS))
+            bot.register_next_step_handler(msg, _verifier_admin_session(bot, _traiter_gen_custom))
 
         elif data == "admin_voir_codes":
             try:
@@ -230,7 +230,7 @@ def executer_action(bot, call, data, user_id):
                 call.message.chat.id,
                 "Envoie le message à diffuser :\n\n/annuler pour annuler.",
             )
-            bot.register_next_step_handler(msg, lambda m: _traiter_broadcast(bot, m, ADMIN_SESSIONS))
+            bot.register_next_step_handler(msg, _verifier_admin_session(bot, _traiter_broadcast))
 
         elif data == "admin_features":
             from core.administration.feature_flags import lister_features
@@ -251,6 +251,35 @@ def executer_action(bot, call, data, user_id):
 
     except Exception as e:
         log_error(message=f"Erreur action inline '{data}'", module="ADMIN", user_context=ctx, exception=e)
+
+
+def _verifier_admin_session(bot, handler):
+    """Enveloppe un handler de session admin pour revérifier l'accès.
+
+    L'accès est revérifié à chaque étape (paramètres, Premium, codes,
+    diffusion) et non seulement à l'entrée de la commande ; si l'utilisateur
+    n'est plus administrateur, la session est fermée et le handler n'est pas
+    exécuté.
+    """
+    def _callback(message):
+        from users.admin import est_administrateur
+
+        try:
+            autorise = est_administrateur(message.from_user.id)
+        except Exception:
+            autorise = False
+
+        if not autorise:
+            ADMIN_SESSIONS.pop(message.from_user.id, None)
+            try:
+                bot.send_message(message.chat.id, "⛔ Accès administrateur requis.")
+            except Exception:
+                pass
+            return
+
+        handler(bot, message, ADMIN_SESSIONS)
+
+    return _callback
 
 
 def executer_action_bas(bot, message, text, user_id):

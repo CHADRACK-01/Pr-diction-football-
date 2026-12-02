@@ -178,6 +178,10 @@ def ajouter_jours_premium(user_id, jours):
     """
     Ajoute X jours de Premium à un utilisateur (cumulable).
     Remplace set_premium dans la majorité des cas.
+
+    La nouvelle date d'expiration est calculée directement dans la requête
+    (mise à jour atomique côté base) afin que deux crédits simultanés ne
+    perdent plus de jours.
     Retourne True si succès, False sinon.
     """
     if not isinstance(user_id, int) or not isinstance(jours, int) or jours <= 0:
@@ -202,21 +206,27 @@ def ajouter_jours_premium(user_id, jours):
         )
         return False
 
-    expiration_actuelle = info.get("date_expiration")
-    status_actuel = info.get("status", "free")
-
-    nouvelle_date = _calculer_nouvelle_expiration(
-        expiration_actuelle, status_actuel, jours
-    )
-    nouvelle_date_str = nouvelle_date.strftime("%Y-%m-%d %H:%M:%S")
+    maintenant_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    modifier = f"+{jours} days"
 
     rowcount = db_execute(
         """
         UPDATE utilisateurs
-        SET status = 'premium', date_expiration = ?
+        SET status = 'premium',
+            date_expiration = datetime(
+                CASE
+                    WHEN status = 'premium'
+                         AND date_expiration IS NOT NULL
+                         AND datetime(date_expiration) IS NOT NULL
+                         AND datetime(date_expiration) > datetime(?)
+                    THEN datetime(date_expiration)
+                    ELSE datetime(?)
+                END,
+                ?
+            )
         WHERE user_id = ?
         """,
-        params=[nouvelle_date_str, user_id],
+        params=[maintenant_str, maintenant_str, modifier, user_id],
         db_context={"table": "utilisateurs", "operation": "add_premium"},
     )
 
@@ -225,15 +235,15 @@ def ajouter_jours_premium(user_id, jours):
             message="Échec de la mise à jour premium (0 ligne affectée)",
             module="ACCOUNTS",
             user_context={"user_id": user_id},
-            extra={"jours": jours, "nouvelle_date": nouvelle_date_str},
+            extra={"jours": jours},
         )
         return False
 
     log_info(
-        f"+{jours}j Premium pour {user_id} (expire {nouvelle_date_str})",
+        f"+{jours}j Premium pour {user_id}",
         "ACCOUNTS",
         user_context={"user_id": user_id, "user_name": info.get("first_name")},
-        extra={"ancienne": expiration_actuelle, "nouvelle": nouvelle_date_str},
+        extra={"jours": jours},
     )
     return True
 

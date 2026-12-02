@@ -41,6 +41,11 @@ def deja_credite(reference):
 def crediter_premium(reference, user_id, jours, source="inconnue"):
     """Crédite `jours` une seule fois pour `reference`.
 
+    La référence est d'abord réservée en statut « en_cours », puis marquée
+    « applique » une fois les jours accordés. Un plantage entre les deux
+    laisse donc une ligne « en_cours » reprise au prochain appel, au lieu
+    d'une référence créditée sans jours accordés.
+
     Retourne :
       "ok"    : crédit appliqué maintenant
       "deja"  : déjà crédité auparavant (rien n'a été ajouté)
@@ -50,11 +55,16 @@ def crediter_premium(reference, user_id, jours, source="inconnue"):
         return "echec"
 
     _assurer_table()
+    _assurer_colonne_statut_credit()
 
-    # 1. Réserver la référence : une seule insertion peut réussir (clé primaire)
+    # 1. Réserver la référence en la marquant « en_cours » : une seule
+    #    insertion peut réussir (clé primaire). En cas de conflit, on ne
+    #    reprend que si la tentative précédente ne s'est jamais terminée.
     reserve = db_execute(
-        "INSERT INTO credits_premium (reference, user_id, jours, source) VALUES (?, ?, ?, ?) "
-        "ON CONFLICT(reference) DO NOTHING",
+        "INSERT INTO credits_premium (reference, user_id, jours, source, statut) "
+        "VALUES (?, ?, ?, ?, 'en_cours') "
+        "ON CONFLICT(reference) DO UPDATE SET statut = 'en_cours' "
+        "WHERE statut = 'en_cours'",
         params=[reference, user_id, jours, source],
         db_context={"table": "credits_premium", "operation": "reserve"},
     )
@@ -80,5 +90,28 @@ def crediter_premium(reference, user_id, jours, source="inconnue"):
         )
         return "echec"
 
+    # 4. Marquer le crédit comme appliqué
+    db_execute(
+        "UPDATE credits_premium SET statut = 'applique' WHERE reference = ?",
+        params=[reference],
+        db_context={"table": "credits_premium", "operation": "apply"},
+    )
+
     log_info(f"Crédit appliqué : +{jours}j pour {user_id} ({reference})", "CREDITS")
     return "ok"
+
+
+def _assurer_colonne_statut_credit():
+    """Ajoute la colonne `statut` à `credits_premium` si elle n'existe pas."""
+    if getattr(_assurer_colonne_statut_credit, "_verifie", False):
+        return
+    try:
+        db_execute(
+            "ALTER TABLE credits_premium ADD COLUMN statut TEXT",
+            params=[],
+            db_context={"table": "credits_premium", "operation": "migration_statut"},
+        )
+    except Exception:
+        # Colonne déjà présente : rien à faire.
+        pass
+    _assurer_colonne_statut_credit._verifie = True
