@@ -11,7 +11,7 @@ def mettre_a_jour_resultats():
         return total
     except Exception as e:
         log_error("Erreur maj résultats", "SCHEDULER", exception=e)
-        return 0
+        return None
 
 
 def telecharger_matchs():
@@ -22,7 +22,7 @@ def telecharger_matchs():
         return total
     except Exception as e:
         log_error("Erreur téléchargement matchs", "SCHEDULER", exception=e)
-        return 0
+        return None
 
 
 def nettoyer_matchs_anciens():
@@ -33,4 +33,4 @@ def nettoyer_matchs_anciens():
         return total
     except Exception as e:
         log_error("Erreur nettoyage vieilles données", "SCHEDULER", exception=e)
-        return 0
+        return None

@@ -42,24 +42,40 @@ def lancer_scheduler(*, bot, timezone, initialiser_bdd, get_parametre,
 
             initialiser_bdd()
 
-            if now.hour == 2:
+            # 02:00 — Mise à jour des résultats : rattrapage dès que 02:00 est atteinte.
+            if now.hour >= 2:
                 if obtenir_derniere_execution("maj_resultats") != date_du_jour:
-                    from core.scheduling.jobs import mettre_a_jour_resultats
-                    mettre_a_jour_resultats()
-                    persister_derniere_execution("maj_resultats", date_du_jour)
+                    try:
+                        from core.scheduling.jobs import mettre_a_jour_resultats
+                        resultat = mettre_a_jour_resultats()
+                        if resultat is not None:
+                            persister_derniere_execution("maj_resultats", date_du_jour)
+                    except Exception as e:
+                        log_error("Erreur maj résultats", "SCHEDULER", exception=e)
 
-            if now.hour == 3:
+            # 03:00 — Téléchargement matchs : rattrapage dès que 03:00 est atteinte.
+            if now.hour >= 3:
                 if obtenir_derniere_execution("telechargement") != date_du_jour:
-                    from core.scheduling.jobs import telecharger_matchs
-                    telecharger_matchs()
-                    persister_derniere_execution("telechargement", date_du_jour)
+                    try:
+                        from core.scheduling.jobs import telecharger_matchs
+                        resultat = telecharger_matchs()
+                        if resultat is not None:
+                            persister_derniere_execution("telechargement", date_du_jour)
+                    except Exception as e:
+                        log_error("Erreur téléchargement matchs", "SCHEDULER", exception=e)
 
-                if now.minute >= 5 and obtenir_derniere_execution("nettoyage_donnees") != date_du_jour:
-                    from core.scheduling.jobs import nettoyer_matchs_anciens
-                    nettoyer_matchs_anciens()
-                    persister_derniere_execution("nettoyage_donnees", date_du_jour)
+                # 03:05 — Nettoyage vieilles données (rattrapage dès 03:05).
+                if (now.hour, now.minute) >= (3, 5) and obtenir_derniere_execution("nettoyage_donnees") != date_du_jour:
+                    try:
+                        from core.scheduling.jobs import nettoyer_matchs_anciens
+                        resultat = nettoyer_matchs_anciens()
+                        if resultat is not None:
+                            persister_derniere_execution("nettoyage_donnees", date_du_jour)
+                    except Exception as e:
+                        log_error("Erreur nettoyage vieilles données", "SCHEDULER", exception=e)
 
-                if now.minute >= 15 and obtenir_derniere_execution("expiration_premium") != date_du_jour:
+                # 03:15 — Expiration des abonnements premium (rattrapage dès 03:15).
+                if (now.hour, now.minute) >= (3, 15) and obtenir_derniere_execution("expiration_premium") != date_du_jour:
                     try:
                         nombre = expirer_premiums()
                         persister_derniere_execution("expiration_premium", date_du_jour)

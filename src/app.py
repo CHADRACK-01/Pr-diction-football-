@@ -170,8 +170,10 @@ def _mettre_a_jour_resultats():
         from scripts.mettre_a_jour_resultats import mettre_a_jour_resultats
         total = mettre_a_jour_resultats()
         log_info(f"Résultats mis à jour : {total} matchs.", "SCHEDULER")
+        return total
     except Exception as e:
         log_error(message="Erreur maj résultats", module="SCHEDULER", exception=e)
+        return None
 
 
 def _telecharger_nouveaux_matchs():
@@ -179,8 +181,10 @@ def _telecharger_nouveaux_matchs():
         from scripts.telecharger_matchs import telecharger_tout
         total = telecharger_tout()
         log_info(f"Matchs téléchargés : {total}.", "SCHEDULER")
+        return total
     except Exception as e:
         log_error(message="Erreur téléchargement matchs", module="SCHEDULER", exception=e)
+        return None
 
 
 def _nettoyer_vieilles_donnees():
@@ -299,28 +303,53 @@ def _scheduler_notifications():
 
             _initialiser_bdd_si_necessaire()
 
-            # 02:00 — Mise à jour des résultats (à partir de 02:00, une seule fois par jour)
-            if now.hour == 2:
+            # 02:00 — Mise à jour des résultats : déclenchée dès que 02:00 est
+            # atteinte (rattrapage après un redémarrage), une seule fois par jour.
+            if now.hour >= 2:
                 if _get_derniere_execution("maj_resultats") != date_du_jour:
                     log_info("Mise à jour des résultats...", "SCHEDULER")
-                    _mettre_a_jour_resultats()
-                    _set_derniere_execution("maj_resultats", date_du_jour)
+                    try:
+                        resultat = _mettre_a_jour_resultats()
+                        if resultat is not None:
+                            _set_derniere_execution("maj_resultats", date_du_jour)
+                    except Exception as e:
+                        log_error(
+                            message="Échec mise à jour des résultats, nouvelle tentative au prochain cycle",
+                            module="SCHEDULER",
+                            exception=e,
+                        )
 
-            # 03:00 — Téléchargement matchs (à partir de 03:00, une seule fois par jour)
-            if now.hour == 3:
+            # 03:00 — Téléchargement matchs : déclenché dès que 03:00 est atteinte
+            # (rattrapage après un redémarrage), une seule fois par jour.
+            if now.hour >= 3:
                 if _get_derniere_execution("telechargement") != date_du_jour:
                     log_info("Téléchargement des matchs...", "SCHEDULER")
-                    _telecharger_nouveaux_matchs()
-                    _set_derniere_execution("telechargement", date_du_jour)
+                    try:
+                        resultat = _telecharger_nouveaux_matchs()
+                        if resultat is not None:
+                            _set_derniere_execution("telechargement", date_du_jour)
+                    except Exception as e:
+                        log_error(
+                            message="Échec téléchargement matchs, nouvelle tentative au prochain cycle",
+                            module="SCHEDULER",
+                            exception=e,
+                        )
 
-            # 03:05 — Nettoyage vieilles données
-            if now.hour == 3 and now.minute >= 5:
+            # 03:05 — Nettoyage vieilles données (rattrapage dès 03:05)
+            if (now.hour, now.minute) >= (3, 5):
                 if _get_derniere_execution("nettoyage_donnees") != date_du_jour:
-                    _nettoyer_vieilles_donnees()
-                    _set_derniere_execution("nettoyage_donnees", date_du_jour)
+                    try:
+                        _nettoyer_vieilles_donnees()
+                        _set_derniere_execution("nettoyage_donnees", date_du_jour)
+                    except Exception as e:
+                        log_error(
+                            message="Échec nettoyage vieilles données, nouvelle tentative au prochain cycle",
+                            module="SCHEDULER",
+                            exception=e,
+                        )
 
-            # 03:15 — Expiration des abonnements premium
-            if now.hour == 3 and now.minute >= 15:
+            # 03:15 — Expiration des abonnements premium (rattrapage dès 03:15)
+            if (now.hour, now.minute) >= (3, 15):
                 if _get_derniere_execution("expiration_premium") != date_du_jour:
                     try:
                         nb_bascules = expirer_premiums()
