@@ -384,3 +384,14 @@ class TestPredictionsRegression:
         assert analyse is not None
         assert analyse["label"] == "1 (Domicile)"
         assert analyse["is_value"] is False
+
+    def test_get_matrice_poisson_bout_en_bout(self, monkeypatch):
+        # Régression : get_matrice_poisson multipliait le dict renvoyé par
+        # proba_btts, ce qui provoquait un TypeError. Ce test couvre l'appelant
+        # réel (et pas seulement la fonction pure proba_btts).
+        npv2 = _patch_prediction(monkeypatch, (0.5, 0.3, 0.2))
+        matrice = npv2.get_matrice_poisson("Equipe A", "Equipe B")
+        assert matrice is not None
+        assert 0.0 <= matrice["proba_btts"] <= 100.0
+        assert 0.0 <= matrice["proba_over_25"] <= 100.0
+        assert matrice["top_scores"]
