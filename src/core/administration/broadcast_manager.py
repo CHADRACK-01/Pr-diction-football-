@@ -42,7 +42,7 @@ def lancer_broadcast_async(bot, users, texte, admins, canal=False):
         erreur_canal = None
         if canal:
             try:
-                from core.canal_manager import publier_message_custom
+                from core.administration.canal_manager import publier_message_custom
                 if publier_message_custom(bot, f"📢 ANNONCE\n\n{texte}"):
                     log_info("Message broadcast envoyé sur le canal.", "BROADCAST")
                 else:

@@ -28,6 +28,21 @@ def calculer_elo_live_simple(elo_home, elo_away, score_actuel=(0, 0), but_equipe
     return {"home": round(elo_home + mouvement, 1), "away": round(elo_away - mouvement, 1)}
 
 
+def calculer_elo_live(elo_home, elo_away, score_actuel=(0, 0), but_equipe=None, k=24):
+    """Calcule l'Élo live après un but.
+
+    Alias public de :func:`calculer_elo_live_simple`, conservé pour les
+    handlers Telegram qui importent ``calculer_elo_live``.
+    """
+    return calculer_elo_live_simple(
+        elo_home,
+        elo_away,
+        score_actuel=score_actuel,
+        but_equipe=but_equipe,
+        k=k,
+    )
+
+
 def simuler_monte_carlo(lambda_home, lambda_away, simulations=10000, graine=None):
     if lambda_home <= 0 or lambda_away <= 0:
         raise ValueError("Les espérances de buts doivent être strictement positives")

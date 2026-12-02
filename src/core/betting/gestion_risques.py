@@ -150,3 +150,56 @@ def checklist_avant_pari(
         "elements_manquants": manquants,
         "conseil": conseil,
     }
+
+
+def evaluer_plan_anti_perte(resultats) -> dict[str, Any]:
+    """Évalue le plan anti-perte à partir d'une liste de résultats récents.
+
+    Compte les pertes consécutives en partant de la fin puis délègue à
+    :func:`plan_anti_perte`.
+
+    Args:
+        resultats: Séquence de résultats ("gagne"/"perdu", booléens, etc.).
+
+    Returns:
+        Dictionnaire de :func:`plan_anti_perte` enrichi de la clé ``active``.
+    """
+    pertes = 0
+    for resultat in reversed(list(resultats or [])):
+        texte = str(resultat).strip().lower()
+        if texte in {"perdu", "perte", "lose", "lost", "l", "0", "false", "non", "n"}:
+            pertes += 1
+        else:
+            break
+
+    decision = plan_anti_perte(pertes)
+    decision["active"] = decision["bloque"]
+    decision["pertes_consecutives"] = pertes
+    return decision
+
+
+def evaluer_cashout_partiel(
+    mise: float,
+    cote_initiale: float,
+    cote_actuelle: float,
+    fraction: float,
+) -> dict[str, Any]:
+    """Évalue un cash-out partiel et retourne les montants utiles aux handlers.
+
+    Args:
+        mise: Mise initiale.
+        cote_initiale: Cote au moment du pari.
+        cote_actuelle: Cote actuelle.
+        fraction: Fraction du ticket à encaisser (0 < fraction <= 1).
+
+    Returns:
+        Dictionnaire {encaisse_immediate, reste_enjeu, benefice_partiel}.
+    """
+    from core.betting.cashout import calculer_cashout_partiel
+
+    resultat = calculer_cashout_partiel(mise, cote_initiale, cote_actuelle, fraction)
+    return {
+        "encaisse_immediate": resultat["montant_encaisse"],
+        "reste_enjeu": resultat["mise_restante"],
+        "benefice_partiel": resultat["benefice_partiel"],
+    }

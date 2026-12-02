@@ -12,8 +12,6 @@ Aucune dépendance externe : calcul pur.
 
 from __future__ import annotations
 
-from typing import Optional
-
 from core.utils.logs import log_info, log_warning
 
 
@@ -139,3 +137,79 @@ def est_interessant_cashout(
         return False
     ratio = cote_actuelle / cote_initiale
     return ratio >= seuil_min
+
+
+def get_cote_actuelle(home_team: str, away_team: str) -> float | None:
+    """Récupère la cote actuelle estimée d'un match.
+
+    Cherche le match dans les pronostics disponibles et convertit la
+    probabilité du double-chance conseillé en cote implicite.
+
+    Args:
+        home_team: Nom de l'équipe à domicile.
+        away_team: Nom de l'équipe à l'extérieur.
+
+    Returns:
+        La cote estimée (> 1.0) ou ``None`` si le match est introuvable.
+    """
+    if not home_team or not away_team:
+        return None
+
+    try:
+        from core.betting.paris_builder import get_tous_pronostics_disponibles
+
+        matchs = get_tous_pronostics_disponibles()
+    except Exception as e:
+        log_warning(
+            message="Impossible de récupérer les cotes actuelles",
+            module="CASHOUT",
+            exception=e,
+        )
+        return None
+
+    cible_home = home_team.strip().lower()
+    cible_away = away_team.strip().lower()
+    for match in matchs:
+        if (
+            str(match.get("home", "")).strip().lower() == cible_home
+            and str(match.get("away", "")).strip().lower() == cible_away
+        ):
+            pct = match.get("reco_pct")
+            if pct and pct > 0:
+                return round(1.0 / float(pct), 2)
+            return None
+    return None
+
+
+def simuler_cashout(
+    mise: float,
+    cote_initiale: float,
+    cote_actuelle: float,
+) -> dict[str, float]:
+    """Simule un cash-out (alias de :func:`calculer_cashout`).
+
+    Conservé pour l'interface des handlers Telegram.
+    """
+    return calculer_cashout(mise, cote_initiale, cote_actuelle)
+
+
+def formater_cashout(
+    home_team: str,
+    away_team: str,
+    mise: float,
+    cote_initiale: float,
+    cote_actuelle: float,
+    cashout: dict[str, float],
+) -> str:
+    """Met en forme le résultat d'un cash-out pour Telegram (HTML)."""
+    montant = float(cashout.get("montant_cashout", 0.0))
+    benefice = float(cashout.get("benefice_net", 0.0))
+    signe = "+" if benefice >= 0 else ""
+    return (
+        f"💸 <b>Cash-out — {home_team} vs {away_team}</b>\n\n"
+        f"🎫 Mise : {mise:.2f}\n"
+        f"📈 Cote initiale : {cote_initiale:.2f}\n"
+        f"📉 Cote actuelle : {cote_actuelle:.2f}\n\n"
+        f"💰 Montant récupérable : <b>{montant:.2f}</b>\n"
+        f"📊 Bénéfice net : <b>{signe}{benefice:.2f}</b>"
+    )
