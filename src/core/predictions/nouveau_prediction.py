@@ -417,33 +417,34 @@ def predire_match_v2(
                 )
 
         # --- Over 2.5 ---
+        # Modèle absent ou non exploitable : on n'invente pas 50 %,
+        # on transmet None pour que l'affichage indique « non disponible ».
         over_25 = (
             _proba_classe_positive(models["Over25"], X)
             if "Over25" in models
-            else 0.5
+            else None
         )
         if over_25 is None:
             log_warning(
-                "Probabilité Over 2.5 indisponible, valeur par défaut 0.5 utilisée",
+                "Probabilité Over 2.5 indisponible (modèle absent ou non exploitable)",
                 "PREDICTION",
                 extra={"modele": "Over25"},
             )
-            over_25 = 0.5
         result["over_25"] = over_25
 
         # --- BTTS ---
+        # Idem : None plutôt qu'un 0.5 trompeur.
         btts_yes = (
             _proba_classe_positive(models["BTTS"], X)
             if "BTTS" in models
-            else 0.5
+            else None
         )
         if btts_yes is None:
             log_warning(
-                "Probabilité BTTS indisponible, valeur par défaut 0.5 utilisée",
+                "Probabilité BTTS indisponible (modèle absent ou non exploitable)",
                 "PREDICTION",
                 extra={"modele": "BTTS"},
             )
-            btts_yes = 0.5
         result["btts_yes"] = btts_yes
 
         # --- H2H ---
@@ -474,8 +475,22 @@ def predire_match_v2(
                 ("N (Nul)", result["p_d"], cotes_book.get("d")),
                 ("2 (Extérieur)", result["p_a"], cotes_book.get("a")),
             ]
-            label, proba, cote_book = max(issues, key=lambda x: x[1])
-            result["analyse_pari"] = analyser_value_bet(proba, cote_book, label)
+            verdicts = [
+                verdict
+                for verdict in (
+                    analyser_value_bet(proba, cote, label)
+                    for label, proba, cote in issues
+                )
+                if verdict is not None
+            ]
+            value_bets = [verdict for verdict in verdicts if verdict.get("is_value")]
+            if value_bets:
+                # On retient la plus forte EV, pas simplement le favori.
+                result["analyse_pari"] = max(value_bets, key=lambda v: v["ev"])
+            else:
+                # Repli : aucune value bet, on conserve le favori comme avant.
+                label, proba, cote = max(issues, key=lambda x: x[1])
+                result["analyse_pari"] = analyser_value_bet(proba, cote, label)
 
         return result
 
