@@ -566,10 +566,15 @@ def get_matrice_poisson(
         "lambda_home": round(lambda_h, 2),
         "lambda_away": round(lambda_a, 2),
         "top_scores": matrice[:10],
+        # proba_over renvoie un float (0-1) : une simple mise à l'échelle suffit.
         "proba_over_25": round(
             poisson.proba_over(lambda_h, lambda_a, max_buts=max_buts) * 100, 2
         ),
+        # proba_btts renvoie un dict {'btts_oui', 'btts_non'} : il faut donc
+        # multiplier uniquement la clé "btts_oui" (sinon TypeError).
         "proba_btts": round(
-            poisson.proba_btts(lambda_h, lambda_a, max_buts=max_buts) * 100, 2
+            poisson.proba_btts(lambda_h, lambda_a, max_buts=max_buts)["btts_oui"]
+            * 100,
+            2,
         ),
     }

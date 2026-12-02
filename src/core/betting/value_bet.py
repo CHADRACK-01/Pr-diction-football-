@@ -62,7 +62,7 @@ def analyser_value_bet(
     """Analyse une issue et retourne son verdict de value bet.
 
     Retourne un dictionnaire
-    ``{'label', 'proba', 'cote_bot', 'cote_book', 'is_value', 'ev'}``.
+    ``{'label', 'proba', 'cote_book', 'is_value', 'ev'}``.
     Retourne None (après log_warning) si la cote book est absente ou <= 1.0,
     ou si la probabilité sort de [0, 1].
 
@@ -91,7 +91,6 @@ def analyser_value_bet(
     return {
         "label": label,
         "proba": proba,
-        "cote_bot": proba,
         "cote_book": cote_book,
         "is_value": ev > VALUE_BET_MIN_EV,
         "ev": ev,
