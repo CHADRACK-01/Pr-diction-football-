@@ -208,7 +208,7 @@ def enregistrer_admin_handlers(bot):
         if not est_administrateur(message.from_user.id):
             bot.reply_to(message, "Accès refusé.")
             return
-        from core.qa_extension import executer_checks_qa
+        from core.catalog.qa_extension import executer_checks_qa
         resultat = executer_checks_qa()
         statut = "✅ QA valide" if resultat["valide"] else "⚠️ QA avec anomalies"
         bot.reply_to(message, statut)
@@ -274,7 +274,7 @@ def enregistrer_admin_handlers(bot):
                 
                 def run_audit():
                     try:
-                        from core.audit import lancer_audit_complet
+                        from core.administration.audit import lancer_audit_complet
                         lancer_audit_complet()
                         bot.send_message(message.chat.id, "✅ Audit terminé ! Regarde les logs Render.")
                     except Exception as e:

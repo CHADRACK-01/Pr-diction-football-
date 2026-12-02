@@ -16,7 +16,7 @@ from users import (
     ajouter_jours_premium, get_liste_bannis, utilisateur_existe,
     get_user_info,
 )
-from core.broadcast_manager import lancer_broadcast_async
+from core.administration.broadcast_manager import lancer_broadcast_async
 from core.utils.logs import log_info, log_error, log_warning
 from telegram_bot.admin.menus import (
     menu_premium, menu_codes, menu_bdd, menu_parametres,

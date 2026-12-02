@@ -5,7 +5,7 @@ import telebot
 
 from users import get_langue, est_premium, est_banni
 from core.betting.paris_builder import generer_coupons_du_jour, formater_coupon
-from core.top_matches import get_top_affiches, formater_top_affiches
+from core.catalog.top_matches import get_top_affiches, formater_top_affiches
 from core.data.daily_matches import get_matchs_du_jour, formater_matchs_du_jour
 from core.utils.logs import log_info, log_error, log_warning
 

@@ -16,6 +16,87 @@ from core.betting.value_bet import analyser_value_bet
 from core.utils.logs import log_info, log_warning
 
 
+def get_tous_pronostics_disponibles() -> list[dict[str, Any]]:
+    """Récupère tous les pronostics calculés du jour, prêts pour l'affichage.
+
+    Délègue la collecte à :func:`core.data.daily_matches.get_matchs_du_jour`
+    puis enrichit chaque match d'un libellé (``reco_label``) et d'une
+    probabilité (``reco_pct``) issus du double-chance le plus probable.
+
+    Returns:
+        Liste de dictionnaires de matchs. Liste vide si aucune donnée.
+    """
+    try:
+        from core.data.daily_matches import get_matchs_du_jour
+    except Exception as e:
+        log_warning(
+            message="Impossible d'importer la source de matchs",
+            module="PARIS_BUILDER",
+            exception=e,
+        )
+        return []
+
+    try:
+        matchs = get_matchs_du_jour() or []
+    except Exception as e:
+        log_warning(
+            message="Impossible de récupérer les matchs du jour",
+            module="PARIS_BUILDER",
+            exception=e,
+        )
+        return []
+
+    pronostics = []
+    for match in matchs:
+        ligne = dict(match)
+        ligne["reco_label"] = match.get("dc_label", "12")
+        ligne["reco_pct"] = float(match.get("dc_pct", 0.0))
+        pronostics.append(ligne)
+    return pronostics
+
+
+def formater_coupon(coupon, langue="fr", montrer_details=True):
+    """Formate un coupon pour Telegram avec le ton du Coach Personnel (HTML).
+
+    Args:
+        coupon: Dictionnaire du coupon (issu de ``generer_coupons_du_jour``).
+        langue: Code langue de l'utilisateur (conservé pour compatibilité).
+        montrer_details: Si vrai, affiche choix, probabilité et cote.
+
+    Returns:
+        Chaîne HTML prête à être envoyée, ou chaîne vide si coupon absent.
+    """
+    if not coupon:
+        return ""
+
+    numero = coupon.get("numero", "?")
+    match = coupon.get("match") or f"{coupon.get('home', '?')} vs {coupon.get('away', '?')}"
+
+    lignes = ["🎟️ <b>COUPON DU JOUR</b>", f"#{numero} — {match}"]
+
+    competition = coupon.get("competition") or coupon.get("nom_competition")
+    if competition:
+        lignes.append(f"🏆 {competition}")
+
+    choix = coupon.get("choix") or coupon.get("reco_label")
+    if montrer_details:
+        if choix:
+            lignes.append(f"👉 Choix : <b>{choix}</b>")
+        proba = coupon.get("probabilite")
+        if proba is None and coupon.get("reco_pct") is not None:
+            proba = round(float(coupon["reco_pct"]) * 100, 1)
+        if proba is not None:
+            lignes.append(f"📊 Probabilité estimée : <b>{proba}%</b>")
+        cote = coupon.get("cote_totale") or coupon.get("cote")
+        if cote:
+            lignes.append(f"💰 Cote estimée : <b>{cote}</b>")
+    else:
+        lignes.append("👉 Conseillé")
+        lignes.append("⭐ <i>Passe Premium pour l'analyse détaillée.</i>")
+
+    return "\n".join(lignes)
+
+
 def generer_coupons_du_jour(
     predictions: list[dict[str, Any]],
     nb_coupons: int = 3,

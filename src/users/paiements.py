@@ -208,6 +208,48 @@ def refuser_demande(demande_id, admin_id):
     return True
 
 
+def reouvrir_demande(demande_id):
+    """
+    Remet une demande validée en attente après un échec de crédit Premium.
+
+    Utilisée lorsqu'un paiement a été marqué « valide » mais que le crédit
+    n'a pas pu être appliqué : la demande redevient traitante.
+    Retourne True si la remise en attente a eu lieu, False sinon.
+    """
+    if not isinstance(demande_id, int):
+        log_warning(
+            message="demande_id invalide pour reouvrir_demande",
+            module="PAIEMENTS",
+            extra={"demande_id": demande_id},
+        )
+        return False
+
+    rowcount = db_execute(
+        """
+        UPDATE paiements_attente
+        SET statut = 'en_attente', date_validation = NULL, admin_id = NULL
+        WHERE id = ? AND statut = 'valide'
+        """,
+        params=[demande_id],
+        db_context={"table": "paiements_attente", "operation": "reouvrir"},
+    )
+
+    if not rowcount:
+        log_warning(
+            message="Réouverture impossible (demande non validée ou inexistante)",
+            module="PAIEMENTS",
+            extra={"demande_id": demande_id},
+        )
+        return False
+
+    log_info(
+        f"Demande #{demande_id} remise en attente",
+        "PAIEMENTS",
+        extra={"demande_id": demande_id},
+    )
+    return True
+
+
 def compter_demandes_en_attente():
     """Compte les demandes en attente."""
     row = db_fetchone(
@@ -401,6 +443,45 @@ def utiliser_code(code, user_id):
         extra={"code": code, "jours": jours},
     )
     return {"jours": jours}
+
+
+def liberer_code(code, user_id):
+    """
+    Rend un code Premium de nouveau disponible après un échec de crédit.
+
+    Annule la consommation effectuée par ``utiliser_code`` : le code redevient
+    utilisable. Retourne True si la libération a eu lieu, False sinon.
+    """
+    if not code or not isinstance(code, str):
+        return False
+
+    code = code.strip().upper()
+    rowcount = db_execute(
+        """
+        UPDATE codes_premium
+        SET utilise = 0, utilise_par = NULL, date_utilisation = NULL
+        WHERE code = ? AND utilise = 1
+        """,
+        params=[code],
+        db_context={"table": "codes_premium", "operation": "liberer"},
+    )
+
+    if not rowcount:
+        log_warning(
+            message="Libération impossible (code introuvable ou déjà disponible)",
+            module="PAIEMENTS",
+            user_context={"user_id": user_id},
+            extra={"code": code},
+        )
+        return False
+
+    log_info(
+        f"Code Premium libéré : {code}",
+        "PAIEMENTS",
+        user_context={"user_id": user_id},
+        extra={"code": code},
+    )
+    return True
 
 
 def get_codes_disponibles(limite=50):

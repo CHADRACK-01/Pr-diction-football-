@@ -9,14 +9,36 @@ from telebot import types
 import os
 
 from users import est_administrateur
-from ai_dev.agent import preparer_mise_a_jour
-from ai_dev.tester import tester_code
-from ai_dev.updater import appliquer_mise_a_jour, AI_DEV_ENABLED
-from core.utils.logs import log_info, log_error
+from core.utils.logs import log_info, log_error, log_warning
+
+try:
+    from ai_dev.agent import preparer_mise_a_jour
+    from ai_dev.tester import tester_code
+    from ai_dev.updater import appliquer_mise_a_jour, AI_DEV_ENABLED
+    AI_DEV_DISPONIBLE = True
+except ImportError as e:
+    # Le paquet ai_dev n'est pas livré avec le dépôt : on n'empêche pas le
+    # démarrage du bot, on désactive simplement les commandes d'auto-évolution.
+    preparer_mise_a_jour = None
+    tester_code = None
+    appliquer_mise_a_jour = None
+    AI_DEV_ENABLED = False
+    AI_DEV_DISPONIBLE = False
+    log_warning(
+        message="Paquet ai_dev absent : handlers d'auto-évolution désactivés",
+        module="AI_DEV",
+        exception=e,
+    )
 
 PROPOSITIONS_IA = {}
 
 def enregistrer_ai_dev_handlers(bot):
+    if not AI_DEV_DISPONIBLE:
+        log_warning(
+            message="Enregistrement des handlers IA ignoré (ai_dev indisponible)",
+            module="AI_DEV",
+        )
+        return
 
     @bot.message_handler(commands=['demander'])
     def cmd_demander(message):

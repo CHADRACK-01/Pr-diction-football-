@@ -10,6 +10,8 @@ Aucune dépendance externe : calcul pur.
 
 from __future__ import annotations
 
+from typing import Any
+
 from core.domaine import Bankroll
 from core.exceptions import BankrollInsuffisanteError
 from core.utils.logs import log_info, log_warning
@@ -170,3 +172,144 @@ def plan_mise_progresif(
         "autorisee": mise > 0,
         "avertissement": avertissement,
     }
+
+
+def get_bankroll(user_id: int) -> dict[str, Any] | None:
+    """Récupère la bankroll persistée d'un utilisateur.
+
+    Args:
+        user_id: Identifiant Telegram de l'utilisateur.
+
+    Returns:
+        Dictionnaire {user_id, montant_total, strategie, pourcentage_mise}
+        ou ``None`` si aucune bankroll n'est enregistrée.
+    """
+    try:
+        from users.database import db_fetchone_dict
+
+        row = db_fetchone_dict(
+            """
+            SELECT user_id, montant_total, strategie, pourcentage_mise
+            FROM bankroll WHERE user_id = ?
+            """,
+            params=[user_id],
+            db_context={"table": "bankroll", "operation": "get"},
+        )
+    except Exception as e:
+        log_warning(
+            message="Impossible de lire la bankroll",
+            module="BANKROLL",
+            exception=e,
+        )
+        return None
+
+    if not row:
+        return None
+    return {
+        "user_id": row.get("user_id", user_id),
+        "montant_total": float(row.get("montant_total") or 0.0),
+        "strategie": row.get("strategie") or "kelly_fractionne",
+        "pourcentage_mise": float(row.get("pourcentage_mise") or 2.0),
+    }
+
+
+def set_bankroll(user_id: int, montant: float, strategie: str = "kelly_fractionne") -> bool:
+    """Enregistre (ou met à jour) la bankroll d'un utilisateur.
+
+    Returns:
+        True si l'enregistrement a réussi, False sinon.
+    """
+    try:
+        montant = float(montant)
+    except (TypeError, ValueError):
+        log_warning(
+            message="Montant de bankroll invalide",
+            module="BANKROLL",
+            extra={"user_id": user_id, "montant": montant},
+        )
+        return False
+
+    if montant < 0:
+        return False
+
+    try:
+        from users.database import db_execute
+
+        rowcount = db_execute(
+            """
+            INSERT INTO bankroll (user_id, montant_total, strategie)
+            VALUES (?, ?, ?)
+            ON CONFLICT (user_id) DO UPDATE SET
+                montant_total = excluded.montant_total,
+                strategie = excluded.strategie
+            """,
+            params=[user_id, montant, strategie],
+            db_context={"table": "bankroll", "operation": "set"},
+        )
+    except Exception as e:
+        log_warning(
+            message="Impossible d'enregistrer la bankroll",
+            module="BANKROLL",
+            exception=e,
+        )
+        return False
+
+    return rowcount is not None
+
+
+def calculer_mise(user_id: int, proba: float, cote: float) -> tuple[float, str]:
+    """Calcule la mise recommandée pour un utilisateur selon sa stratégie.
+
+    Args:
+        user_id: Identifiant Telegram de l'utilisateur.
+        proba: Probabilité estimée de gain (0.0 à 1.0).
+        cote: Cote proposée par le bookmaker (> 1.0).
+
+    Returns:
+        Tuple ``(mise, explication)``.
+    """
+    bankroll = get_bankroll(user_id)
+    if not bankroll:
+        return 0.0, "Aucune bankroll définie. Utilise /bankroll MONTANT."
+
+    domaine = Bankroll(
+        user_id=user_id,
+        montant_total=bankroll["montant_total"],
+        strategie=bankroll["strategie"],
+        pourcentage_mise=bankroll["pourcentage_mise"],
+    )
+
+    try:
+        if bankroll["strategie"] == "fixe":
+            resultat = plan_mise_fixe(domaine)
+            return resultat["mise"], (
+                f"Mise fixe : {resultat['pourcentage_applique']}% de la bankroll."
+            )
+
+        resultat = calculer_mise_kelly(domaine, proba, cote)
+        if not resultat["autorisee"]:
+            return 0.0, "Aucune valeur positive : Kelly conseille de ne pas parier."
+        return resultat["mise_recommandee"], (
+            f"Kelly fractionné : {round(resultat['kelly_fraction'] * 100, 2)}% "
+            f"de la bankroll, plafonné à {resultat['plafond_bankroll']:,.0f} CDF."
+        )
+    except (ValueError, BankrollInsuffisanteError) as e:
+        return 0.0, str(e)
+
+
+def formater_bankroll(bankroll, mise: float, explication: str) -> str:
+    """Met en forme la bankroll et la mise conseillée pour Telegram (HTML)."""
+    if isinstance(bankroll, dict):
+        montant = bankroll.get("montant_total", 0.0)
+        strategie = bankroll.get("strategie", "kelly_fractionne")
+    else:
+        montant = getattr(bankroll, "montant_total", 0.0)
+        strategie = getattr(bankroll, "strategie", "kelly_fractionne")
+
+    return (
+        "💰 <b>Ta mise conseillée</b>\n\n"
+        f"💵 Bankroll : {montant:,.0f} CDF\n"
+        f"📊 Stratégie : {strategie}\n"
+        f"🎯 Mise recommandée : <b>{mise:,.0f} CDF</b>\n\n"
+        f"ℹ️ {explication}"
+    )
