@@ -55,6 +55,85 @@ def get_tous_pronostics_disponibles() -> list[dict[str, Any]]:
     return pronostics
 
 
+def issue_et_probabilite(pred: dict[str, Any]) -> tuple[str | None, float]:
+    """Détermine l'issue jouée et sa probabilité à partir de la même source.
+
+    Si ``pred`` expose une clé ``favori`` reconnue, l'issue et la probabilité
+    propres à ce favori sont renvoyées. Sinon, l'issue la plus probable (parmi
+    ``p_h``, ``p_d`` et ``p_a``) est retenue avec sa probabilité.
+
+    Aucune issue par défaut n'est imposée : si aucune probabilité n'est
+    disponible, ``(None, 0.0)`` est renvoyé.
+
+    Returns:
+        Couple ``(issue, probabilite)`` ; ``(None, 0.0)`` si indéterminable.
+    """
+    probabilites = {
+        "home": float(pred.get("p_h", 0) or 0),
+        "draw": float(pred.get("p_d", 0) or 0),
+        "away": float(pred.get("p_a", 0) or 0),
+    }
+    favori = pred.get("favori")
+    if favori in probabilites:
+        return favori, probabilites[favori]
+
+    issue = max(probabilites, key=lambda cle: probabilites[cle])
+    if probabilites[issue] <= 0:
+        return None, 0.0
+    return issue, probabilites[issue]
+
+
+def _cote_estimee_issue(probabilite: float) -> float | None:
+    """Cote estimée (inverse de la probabilité) pour une issue donnée."""
+    if probabilite and probabilite > 0:
+        return round(1.0 / probabilite, 2)
+    return None
+
+
+def _cote_reelle_issue(pred: dict[str, Any], issue: str | None) -> float | None:
+    """Tente de récupérer la cote réelle d'une issue via les bookmakers.
+
+    Interroge :func:`core.betting.bookmakers.get_cotes_match` pour le match
+    concerné. En cas d'absence de cotes ou d'erreur, aucune exception n'est
+    levée : ``None`` est renvoyé pour laisser la cote estimée prendre le relais.
+
+    Returns:
+        La cote réelle de l'issue si disponible, sinon ``None``.
+    """
+    cles = {"home": "cote_home", "draw": "cote_draw", "away": "cote_away"}
+    cle = cles.get(issue)
+    home_team = pred.get("home_team")
+    away_team = pred.get("away_team")
+    if not cle or not home_team or not away_team:
+        return None
+
+    try:
+        from core.betting.bookmakers import get_cotes_match
+    except Exception as e:
+        log_warning(
+            message="Impossible d'importer le fournisseur de cotes",
+            module="PARIS_BUILDER",
+            exception=e,
+        )
+        return None
+
+    try:
+        cotes = get_cotes_match(home_team, away_team) or []
+    except Exception as e:
+        log_warning(
+            message=f"Impossible de récupérer les cotes de {home_team} vs {away_team}",
+            module="PARIS_BUILDER",
+            exception=e,
+        )
+        return None
+
+    for match in cotes:
+        valeur = match.get(cle)
+        if isinstance(valeur, (int, float)) and float(valeur) > 1.0:
+            return round(float(valeur), 2)
+    return None
+
+
 def formater_coupon(coupon, langue="fr", montrer_details=True):
     """Formate un coupon pour Telegram avec le ton du Coach Personnel (HTML).
 
@@ -87,9 +166,14 @@ def formater_coupon(coupon, langue="fr", montrer_details=True):
             proba = round(float(coupon["reco_pct"]) * 100, 1)
         if proba is not None:
             lignes.append(f"📊 Probabilité estimée : <b>{proba}%</b>")
-        cote = coupon.get("cote_totale") or coupon.get("cote")
-        if cote:
-            lignes.append(f"💰 Cote estimée : <b>{cote}</b>")
+        cote_reelle = coupon.get("cote")
+        cote_estimee = coupon.get("cote_estimee")
+        if cote_reelle:
+            lignes.append(f"💰 Cote : <b>{cote_reelle}</b>")
+        elif cote_estimee:
+            lignes.append(f"💰 Cote estimée : <b>{cote_estimee}</b>")
+        elif coupon.get("cote_totale"):
+            lignes.append(f"💰 Cote estimée : <b>{coupon['cote_totale']}</b>")
     else:
         lignes.append("👉 Conseillé")
         lignes.append("⭐ <i>Passe Premium pour l'analyse détaillée.</i>")
@@ -104,14 +188,18 @@ def generer_coupons_du_jour(
     """Génère des coupons du jour à partir d'une liste de prédictions.
 
     Trie les prédictions par confiance décroissante et sélectionne les
-    meilleures pour former des coupons.
+    meilleures pour former des coupons. Chaque coupon expose l'issue et la
+    probabilité issues de la même source (``issue_et_probabilite``), les clés
+    ``cote_totale`` et ``niveau`` attendues par les handlers Premium, ainsi
+    qu'une cote réelle si un bookmaker la fournit (clé ``cote``) ou, sinon,
+    une cote estimée (clé ``cote_estimee``).
 
     Args:
         predictions: Liste de dictionnaires de prédiction (avec p_h, p_d, p_a, dc_1x, etc.).
         nb_coupons: Nombre de coupons à générer.
 
     Returns:
-        Liste de coupons, chacun contenant les sélections et la cote estimée.
+        Liste de coupons, chacun contenant les sélections et la cote associée.
     """
     if not predictions:
         return []
@@ -125,21 +213,27 @@ def generer_coupons_du_jour(
 
     coupons = []
     for i, pred in enumerate(selectionnes, 1):
-        favori = pred.get("favori", "home")
-        proba_favori = {
-            "home": pred.get("p_h", 0),
-            "draw": pred.get("p_d", 0),
-            "away": pred.get("p_a", 0),
-        }[favori]
+        issue, proba = issue_et_probabilite(pred)
+        niveau = "sur" if proba >= 0.75 else "modere" if proba >= 0.65 else "risque"
+
+        cote_reelle = _cote_reelle_issue(pred, issue)
+        cote_estimee = _cote_estimee_issue(proba)
+        cote_totale = cote_reelle if cote_reelle is not None else cote_estimee
 
         coupon = {
             "numero": i,
             "match": f"{pred.get('home_team', '?')} vs {pred.get('away_team', '?')}",
             "competition": pred.get("competition", ""),
-            "choix": favori,
-            "probabilite": round(proba_favori * 100, 1),
-            "confiance": "sur" if proba_favori >= 0.75 else "modere" if proba_favori >= 0.65 else "risque",
+            "choix": issue,
+            "probabilite": round(proba * 100, 1),
+            "confiance": niveau,
+            "niveau": niveau,
+            "cote_totale": cote_totale,
         }
+        if cote_reelle is not None:
+            coupon["cote"] = cote_reelle
+        elif cote_estimee is not None:
+            coupon["cote_estimee"] = cote_estimee
         coupons.append(coupon)
 
     log_info(
@@ -171,21 +265,24 @@ def double_sur_du_jour(
     triees = sorted(predictions, key=confiance, reverse=True)
     top2 = triees[:2]
 
-    p1 = max(top2[0].get("p_h", 0), top2[0].get("p_d", 0), top2[0].get("p_a", 0))
-    p2 = max(top2[1].get("p_h", 0), top2[1].get("p_d", 0), top2[1].get("p_a", 0))
+    selections = []
+    probabilites = []
+    for pred in top2:
+        issue, proba = issue_et_probabilite(pred)
+        selections.append({
+            "match": f"{pred.get('home_team', '?')} vs {pred.get('away_team', '?')}",
+            "choix": issue,
+            "probabilite": round(proba * 100, 1),
+        })
+        probabilites.append(proba)
+
+    p1, p2 = probabilites
 
     # Cote implicite estimée = 1 / (p1 * p2) approximativement
     cote_combinee = 1.0 / (p1 * p2) if (p1 * p2) > 0 else 0.0
 
     return {
-        "selections": [
-            {
-                "match": f"{s.get('home_team', '?')} vs {s.get('away_team', '?')}",
-                "choix": s.get("favori", "home"),
-                "probabilite": round(confiance(s) * 100, 1),
-            }
-            for s in top2
-        ],
+        "selections": selections,
         "cote_estimee": round(cote_combinee, 2),
         "probabilite_combinee": round(p1 * p2 * 100, 1),
     }
@@ -221,18 +318,18 @@ def generer_combine_par_risque(
     selections = []
     cote_totale = 1.0
     for pred in triees[:max_selections]:
-        p = confiance(pred)
-        if p <= 0:
+        issue, proba = issue_et_probabilite(pred)
+        if proba <= 0:
             continue
-        cote_implicite = 1.0 / p
+        cote_implicite = 1.0 / proba
         nouvelle_cote = cote_totale * cote_implicite
         if nouvelle_cote > cote_cible * 1.1:  # Tolérance 10%
             continue
         selections.append({
             "match": f"{pred.get('home_team', '?')} vs {pred.get('away_team', '?')}",
-            "choix": pred.get("favori", "home"),
-            "cote": round(cote_implicite, 2),
-            "probabilite": round(p * 100, 1),
+            "choix": issue,
+            "cote_estimee": round(cote_implicite, 2),
+            "probabilite": round(proba * 100, 1),
         })
         cote_totale = nouvelle_cote
         if cote_totale >= cote_cible * 0.9:  # Atteint 90% de la cible
@@ -261,6 +358,10 @@ def assurance_combine(
 ) -> dict[str, Any] | None:
     """Calcule l'assurance combiné : gains si quelques sélections échouent.
 
+    Pour un scénario à ``k`` sélections gagnantes, le gain vaut la mise
+    multipliée par le produit des cotes des sélections gagnantes (les ``k``
+    premières, les sélections étant ordonnées par confiance décroissante).
+
     Args:
         selections: Liste des sélections du combiné.
         mise: Montant misé.
@@ -273,7 +374,10 @@ def assurance_combine(
         return None
 
     nb_selections = len(selections)
-    cotes = cotes_reelles or [s.get("cote", 2.0) for s in selections]
+    cotes = cotes_reelles or [
+        s.get("cote") or s.get("cote_estimee") or s.get("cote_totale") or 2.0
+        for s in selections
+    ]
 
     # Calcul des gains pour chaque scénario (0 à nb_selections gagnants)
     resultats = {}
@@ -281,8 +385,10 @@ def assurance_combine(
         if nb_gagnants == 0:
             gain = 0.0
         else:
-            # Approximation : gain proportionnel au nombre de gagnants
-            gain = mise * (nb_gagnants / nb_selections) * (sum(cotes) / len(cotes)) * 0.5
+            produit_cotes = 1.0
+            for cote in cotes[:nb_gagnants]:
+                produit_cotes *= float(cote)
+            gain = mise * produit_cotes
         resultats[f"{nb_gagnants}_sur_{nb_selections}"] = round(gain, 2)
 
     return {

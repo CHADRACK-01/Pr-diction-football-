@@ -47,6 +47,17 @@ PREDICTIONS = [
 ]
 
 
+@pytest.fixture(autouse=True)
+
+def _aucune_cote_bookmaker(monkeypatch):
+    """Par défaut aucun bookmaker : les tests n'ont pas d'accès réseau."""
+    try:
+        from core.betting import bookmakers
+    except Exception:
+        return
+    monkeypatch.setattr(bookmakers, "get_cotes_match", lambda *args, **kwargs: [])
+
+
 def test_generer_coupons_du_jour_vide():
     assert generer_coupons_du_jour([]) == []
 
@@ -121,3 +132,67 @@ def test_assurance_combine_resultat():
     assert "0_sur_3" in resultat["gains_par_scenario"]
     assert "3_sur_3" in resultat["gains_par_scenario"]
     assert resultat["gains_par_scenario"]["0_sur_3"] == 0.0
+
+
+def test_generer_coupons_du_jour_issue_away_sans_favori():
+    pred = {
+        "home_team": "Equipe G",
+        "away_team": "Equipe H",
+        "competition": "Ligue 2",
+        "p_h": 0.2,
+        "p_d": 0.3,
+        "p_a": 0.5,
+    }
+    coupons = generer_coupons_du_jour([pred], nb_coupons=1)
+    assert coupons[0]["choix"] == "away"
+    assert coupons[0]["probabilite"] == 50.0
+
+
+def test_double_sur_du_jour_issue_coherente_sans_favori():
+    preds = [
+        {"home_team": "A", "away_team": "B", "p_h": 0.2, "p_d": 0.3, "p_a": 0.5},
+        {"home_team": "C", "away_team": "D", "p_h": 0.1, "p_d": 0.2, "p_a": 0.7},
+    ]
+    resultat = double_sur_du_jour(preds)
+    assert resultat is not None
+    assert [s["choix"] for s in resultat["selections"]] == ["away", "away"]
+
+
+def test_generer_coupons_du_jour_contient_cote_totale_et_niveau():
+    coupons = generer_coupons_du_jour(PREDICTIONS, nb_coupons=3)
+    assert coupons
+    for coupon in coupons:
+        assert "cote_totale" in coupon
+        assert "niveau" in coupon
+
+
+def test_generer_coupons_du_jour_utilise_cote_reelle(monkeypatch):
+    from core.betting import bookmakers
+
+    monkeypatch.setattr(
+        bookmakers,
+        "get_cotes_match",
+        lambda *args, **kwargs: [
+            {"bookmaker": "BK", "cote_home": 1.5, "cote_draw": 4.0, "cote_away": 6.0}
+        ],
+    )
+    coupons = generer_coupons_du_jour(PREDICTIONS, nb_coupons=1)
+    assert coupons[0]["cote"] == 1.5
+    assert "cote_estimee" not in coupons[0]
+    assert coupons[0]["cote_totale"] == 1.5
+
+
+def test_generer_coupons_du_jour_cote_estimee_si_absente():
+    coupons = generer_coupons_du_jour(PREDICTIONS, nb_coupons=1)
+    assert "cote" not in coupons[0]
+    assert coupons[0]["cote_estimee"] == round(1.0 / 0.7, 2)
+    assert coupons[0]["cote_totale"] == coupons[0]["cote_estimee"]
+
+
+def test_assurance_combine_produit_des_cotes_gagnantes():
+    selections = [{"cote": 2.0}, {"cote": 1.8}, {"cote": 2.2}]
+    resultat = assurance_combine(selections, mise=100.0)
+    gains = resultat["gains_par_scenario"]
+    assert gains["1_sur_3"] == round(100.0 * 2.0, 2)
+    assert gains["2_sur_3"] == round(100.0 * 2.0 * 1.8, 2)
+    assert gains["3_sur_3"] == round(100.0 * 2.0 * 1.8 * 2.2, 2)
