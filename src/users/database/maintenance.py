@@ -199,6 +199,10 @@ def _assurer_schema_catalogue(conn):
     _ajouter_colonnes_manquantes(conn, "fonctionnalites_actives", colonnes_features)
 
 
+from users.database.connection import get_connection
+
+
+
 def initialiser_tables():
     """Crée toutes les tables de l'application si elles n'existent pas."""
     log_info("Début de l'initialisation des tables...", "DATABASE")
