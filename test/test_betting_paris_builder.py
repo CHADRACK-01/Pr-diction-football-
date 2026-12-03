@@ -13,6 +13,8 @@ from core.betting.paris_builder import (
     double_sur_du_jour,
     generer_combine_par_risque,
     generer_coupons_du_jour,
+    get_tous_pronostics_disponibles,
+    issue_et_probabilite,
 )
 
 
@@ -59,7 +61,9 @@ def _aucune_cote_bookmaker(monkeypatch):
 
 
 def test_generer_coupons_du_jour_vide():
-    assert generer_coupons_du_jour([]) == []
+    coupons = generer_coupons_du_jour([])
+    assert isinstance(coupons, list)
+    assert coupons == []
 
 
 def test_generer_coupons_du_jour_selection():
@@ -196,3 +200,71 @@ def test_assurance_combine_produit_des_cotes_gagnantes():
     assert gains["1_sur_3"] == round(100.0 * 2.0, 2)
     assert gains["2_sur_3"] == round(100.0 * 2.0 * 1.8, 2)
     assert gains["3_sur_3"] == round(100.0 * 2.0 * 1.8 * 2.2, 2)
+
+
+def test_generer_coupons_du_jour_probabilite_coherente_avec_le_favori():
+    """La probabilité annoncée est celle de l'issue conseillée (clé ``favori``)."""
+    cles = {"home": "p_h", "draw": "p_d", "away": "p_a"}
+    predictions = [
+        {
+            "home_team": "Equipe I",
+            "away_team": "Equipe J",
+            "p_h": 0.2,
+            "p_d": 0.3,
+            "p_a": 0.5,
+            "favori": "away",
+        },
+        {
+            "home_team": "Equipe K",
+            "away_team": "Equipe L",
+            "p_h": 0.55,
+            "p_d": 0.25,
+            "p_a": 0.2,
+            "favori": "home",
+        },
+    ]
+    coupons = generer_coupons_du_jour(predictions, nb_coupons=2)
+    par_match = {coupon["match"]: coupon for coupon in coupons}
+    for pred in predictions:
+        coupon = par_match[f"{pred['home_team']} vs {pred['away_team']}"]
+        favori = pred["favori"]
+        assert "cote_totale" in coupon
+        assert "niveau" in coupon
+        assert coupon["choix"] == favori
+        assert coupon["probabilite"] == round(pred[cles[favori]] * 100, 1)
+
+
+def test_get_tous_pronostics_disponibles_expose_le_favori(monkeypatch):
+    """``get_tous_pronostics_disponibles`` produit la clé favori attendue par le builder."""
+    daily_matches = pytest.importorskip("core.data.daily_matches")
+    monkeypatch.setattr(
+        daily_matches,
+        "get_matchs_du_jour",
+        lambda: [
+            {
+                "home_team": "Equipe A",
+                "away_team": "Equipe B",
+                "p_h": 0.2,
+                "p_d": 0.3,
+                "p_a": 0.5,
+                "dc_label": "12",
+                "dc_pct": 0.7,
+            }
+        ],
+    )
+
+    pronostics = get_tous_pronostics_disponibles()
+    assert pronostics
+    assert pronostics[0]["favori"] == "away"
+    assert pronostics[0]["reco_probabilite"] == 0.5
+    assert issue_et_probabilite(pronostics[0]) == ("away", 0.5)
+
+
+def test_cote_affiche_sans_reco_pct_ne_divise_pas_par_zero():
+    """Un retour sans dc_pct (reco_pct nul) ne divise pas par zéro côté handler."""
+    premium_handlers = pytest.importorskip("telegram_bot.premium_handlers")
+    assert premium_handlers._cote_implicite_affiche({"reco_pct": 0.0}) is None
+    assert premium_handlers._cote_implicite_affiche({}) is None
+    assert premium_handlers._cote_implicite_affiche({"reco_pct": None}) is None
+    assert premium_handlers._cote_implicite_affiche({"reco_pct": "0"}) is None
+    assert premium_handlers._cote_implicite_affiche({"reco_pct": 0.8}) == 1.25

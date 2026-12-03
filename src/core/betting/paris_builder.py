@@ -16,12 +16,20 @@ from core.betting.value_bet import analyser_value_bet
 from core.utils.logs import log_info, log_warning
 
 
+# core/betting/paris_builder.py
+
 def get_tous_pronostics_disponibles() -> list[dict[str, Any]]:
     """Récupère tous les pronostics calculés du jour, prêts pour l'affichage.
 
     Délègue la collecte à :func:`core.data.daily_matches.get_matchs_du_jour`
     puis enrichit chaque match d'un libellé (``reco_label``) et d'une
     probabilité (``reco_pct``) issus du double-chance le plus probable.
+
+    Expose également la clé ``favori`` (``home``/``draw``/``away``, la plus
+    forte de ``p_h``/``p_d``/``p_a``) avec ``reco_probabilite``, la probabilité
+    associée à cette même issue. :func:`issue_et_probabilite` retrouve ainsi un
+    conseil et une probabilité provenant de la même source, au lieu de
+    mélanger un libellé double-chance avec la probabilité du favori 1X2.
 
     Returns:
         Liste de dictionnaires de matchs. Liste vide si aucune donnée.
@@ -51,6 +59,20 @@ def get_tous_pronostics_disponibles() -> list[dict[str, Any]]:
         ligne = dict(match)
         ligne["reco_label"] = match.get("dc_label", "12")
         ligne["reco_pct"] = float(match.get("dc_pct", 0.0))
+
+        probabilites = {
+            "home": float(match.get("p_h", 0) or 0),
+            "draw": float(match.get("p_d", 0) or 0),
+            "away": float(match.get("p_a", 0) or 0),
+        }
+        favori = max(probabilites, key=lambda cle: probabilites[cle])
+        if probabilites[favori] > 0:
+            ligne["favori"] = favori
+            ligne["reco_probabilite"] = probabilites[favori]
+        else:
+            ligne["favori"] = None
+            ligne["reco_probabilite"] = 0.0
+
         pronostics.append(ligne)
     return pronostics
 

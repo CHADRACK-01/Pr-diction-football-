@@ -49,22 +49,30 @@ def _get_matchs_avec_cache():
         return []
 
 
+# core/administration/canal_manager.py
+
 def _get_coupons_avec_cache():
     """Retourne les coupons du jour (avec cache par date)."""
     _invalider_si_nouveau_jour()
     if _CACHE_COUPONS["data"] is not None:
         return _CACHE_COUPONS["data"]
     try:
-        data = generer_coupons_du_jour()
-        _CACHE_COUPONS["data"] = data
-        return data
+        from core.betting.paris_builder import (
+            generer_coupons_du_jour,
+            get_tous_pronostics_disponibles,
+        )
+
+        # generer_coupons_du_jour exige les pronostics et renvoie une liste.
+        coupons = generer_coupons_du_jour(get_tous_pronostics_disponibles())
+        _CACHE_COUPONS["data"] = coupons
+        return coupons
     except Exception as e:
         log_error(
             message="Erreur génération coupons pour canal",
             module="CANAL",
             exception=e,
         )
-        return {"weekend": False, "coupons": []}
+        return []
 
 
 def _envoyer_au_canal_securise(bot, texte, dry_run=False, chat_debug=None):
