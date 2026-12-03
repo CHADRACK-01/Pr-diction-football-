@@ -4,7 +4,11 @@ import threading
 import telebot
 
 from users import get_langue, est_premium, est_banni
-from core.betting.paris_builder import generer_coupons_du_jour, formater_coupon
+from core.betting.paris_builder import (
+    generer_coupons_du_jour,
+    formater_coupon,
+    get_tous_pronostics_disponibles,
+)
 from core.catalog.top_matches import get_top_affiches, formater_top_affiches
 from core.data.daily_matches import get_matchs_du_jour, formater_matchs_du_jour
 from core.utils.logs import log_info, log_error, log_warning
@@ -31,6 +35,21 @@ def _marquer_fin(user_id):
     """Marque la fin d'un chargement pour ce user."""
     with _CHARGEMENTS_LOCK:
         _CHARGEMENTS_EN_COURS.discard(user_id)
+
+
+def _cote_implicite_affiche(affiche):
+    """Cote implicite d'une affiche (1 / reco_pct), ou None si indéterminable.
+
+    Renvoie ``None`` quand ``reco_pct`` est absent, non numérique ou nul, ce
+    qui évite la division par zéro quand un pronostic revient sans ``dc_pct``.
+    """
+    try:
+        reco_pct = float(affiche.get("reco_pct") or 0.0)
+    except (TypeError, ValueError):
+        return None
+    if reco_pct <= 0:
+        return None
+    return round(1.0 / reco_pct, 2)
 
 
 def _envoyer_message_securise(bot, chat_id, texte):
@@ -115,8 +134,7 @@ def _charger_modele_en_arriere_plan(bot, chat_id, message_id, user_id, langue, a
 
             # --- COUPONS ---
             elif action == "coupons":
-                data = generer_coupons_du_jour()
-                coupons = data['coupons']
+                coupons = generer_coupons_du_jour(get_tous_pronostics_disponibles())
                 if not coupons:
                     _modifier_message_silencieux(bot, chat_id, message_id, "🎟️ Aucun coupon disponible aujourd'hui.")
                     return
@@ -138,7 +156,9 @@ def _charger_modele_en_arriere_plan(bot, chat_id, message_id, user_id, langue, a
                 if not affiches:
                     _modifier_message_silencieux(bot, chat_id, message_id, "🏆 Aucune affiche à fort potentiel aujourd'hui.")
                     return
-                affiches_filtrees = [a for a in affiches if round(1/a['reco_pct'], 2) >= 1.30]
+                affiches_filtrees = [
+                    a for a in affiches if (_cote_implicite_affiche(a) or 0.0) >= 1.30
+                ]
                 if not affiches_filtrees:
                     _modifier_message_silencieux(bot, chat_id, message_id, "🏆 Aucune affiche avec une cote intéressante aujourd'hui.")
                     return
