@@ -1,5 +1,7 @@
 """Commandes Telegram des fonctionnalités locales complétées."""
 
+from datetime import datetime, timezone
+
 from core.predictions.analyses_avancees import (
     simuler_monte_carlo,
     calculer_elo_live,
@@ -14,10 +16,13 @@ def enregistrer_completions_handlers(bot):
 
     @bot.message_handler(commands=["daily"])
     def cmd_daily(message):
-        date_jour = message.date.strftime("%Y-%m-%d") if getattr(message, "date", None) else ""
-        if not date_jour:
-            from datetime import datetime
-            date_jour = datetime.now().strftime("%Y-%m-%d")
+        date_message = getattr(message, "date", None)
+        if isinstance(date_message, (int, float)):
+            # Telegram fournit un timestamp Unix, pas un objet datetime.
+            date_message = datetime.fromtimestamp(date_message, tz=timezone.utc)
+        elif not isinstance(date_message, datetime):
+            date_message = datetime.now(timezone.utc)
+        date_jour = date_message.strftime("%Y-%m-%d")
         resultat = bonus_connexion_quotidienne(message.from_user.id, date_jour)
         if resultat["attribue"]:
             texte = f"🎁 <b>Bonus quotidien</b>\n+{resultat['xp']} XP — série : {resultat['serie']} jour(s)"
