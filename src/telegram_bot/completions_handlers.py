@@ -1,6 +1,6 @@
 """Commandes Telegram des fonctionnalités locales complétées."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from core.predictions.analyses_avancees import (
     simuler_monte_carlo,
@@ -11,18 +11,19 @@ from core.predictions.analyses_avancees import (
 from core.betting.gestion_risques import evaluer_plan_anti_perte, evaluer_cashout_partiel
 from core.engagement.engagement_local import obtenir_engagement, bonus_connexion_quotidienne, tourner_roue
 
+TZ_KINSHASA = timezone(timedelta(hours=1))
+
+
+def _date_jour_kinshasa():
+    """Date du jour au fuseau de Kinshasa (UTC+1)."""
+    return datetime.now(TZ_KINSHASA).strftime("%Y-%m-%d")
+
 
 def enregistrer_completions_handlers(bot):
 
     @bot.message_handler(commands=["daily"])
     def cmd_daily(message):
-        date_message = getattr(message, "date", None)
-        if isinstance(date_message, (int, float)):
-            # Telegram fournit un timestamp Unix, pas un objet datetime.
-            date_message = datetime.fromtimestamp(date_message, tz=timezone.utc)
-        elif not isinstance(date_message, datetime):
-            date_message = datetime.now(timezone.utc)
-        date_jour = date_message.strftime("%Y-%m-%d")
+        date_jour = _date_jour_kinshasa()
         resultat = bonus_connexion_quotidienne(message.from_user.id, date_jour)
         if resultat["attribue"]:
             texte = f"🎁 <b>Bonus quotidien</b>\n+{resultat['xp']} XP — série : {resultat['serie']} jour(s)"
@@ -32,8 +33,7 @@ def enregistrer_completions_handlers(bot):
 
     @bot.message_handler(commands=["roue"])
     def cmd_roue(message):
-        from datetime import datetime
-        date_jour = datetime.now().strftime("%Y-%m-%d")
+        date_jour = _date_jour_kinshasa()
         resultat = tourner_roue(message.from_user.id, date_jour)
         if not resultat["attribue"]:
             texte = "🎡 Tu as déjà utilisé ta roue aujourd'hui."
