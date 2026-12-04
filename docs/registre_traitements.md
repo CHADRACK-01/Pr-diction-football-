@@ -1,0 +1,31 @@
+# Registre des traitements — inventaire du code
+
+**Portée.** Ce registre décrit les traitements visibles dans le dépôt, non la configuration ni les données effectivement déployées. Il ne constitue pas un avis juridique ni un registre de conformité validé. Les responsables, bases légales, fournisseurs réellement activés, pays de traitement, destinataires effectifs et durées applicables restent à confirmer par l’exploitant.
+
+| Traitement | Finalité et personnes concernées | Catégories de données et opérations observées | Destinataires / stockage connus | Conservation / état |
+|---|---|---|---|---|
+| Compte, préférences et consentement | Fournir le bot et conserver le choix de l’utilisateur. Personnes : utilisateurs Telegram. | Identifiant Telegram, nom public et d’affichage, langue, préférences, abonnement, parrainage, version/choix/date du consentement; création et mise à jour de compte. | Base Turso/libSQL configurée par l’exploitant; Telegram fournit les identifiants de compte. | Consentement courant versionné. Pas de durée générale codée; effacement DB à la demande, tables connues seulement. |
+| Sessions, quotas, pronostics et engagement | Permettre de poursuivre un parcours, appliquer les quotas et tenir les récompenses. Personnes : utilisateurs. | Sessions de pronostic, compteurs journaliers, favoris, bankroll, XP et dates d’activité; lecture/mise à jour. Les résultats sportifs globaux sans lien utilisateur ne sont pas assimilés à un historique personnel. | Base applicative; les sources de données sportives sont configurées séparément. | Purge générique possible uniquement sur les tables éphémères allowlistées, avec politique en jours fournie explicitement; simulation par défaut. |
+| Demandes de paiement, crédits et litiges | Traiter les demandes d’abonnement et réconcilier les crédits. Personnes : utilisateurs qui initient un paiement. | Offre, montant, statut, date, référence de preuve/transactions et litige selon les tables présentes. | Base applicative et fournisseurs de paiement si activés; l’usage réel et les transferts sont à confirmer. | Hors purge générique; délai à définir par l’exploitant. Les preuves et références peuvent être conservées chez des tiers. |
+| Support et sécurité | Répondre aux demandes, prévenir les abus et gérer les bannissements. Personnes : utilisateurs, personnes mentionnées et administrateurs concernés. | Tickets, motifs, statuts, appareils/numéros éventuellement fournis, état de blocage et opérations d’administration. | Base applicative; alertes d’erreur éventuellement adressées à l’administration via Telegram. | Tables d’extension potentiellement créées à la demande; couverture et délai à confirmer. L’effacement courant ne retire pas les copies Telegram/tiers. |
+| Notifications et alertes | Envoyer des notifications fonctionnelles/d’événements. Personnes : utilisateurs abonnés ou ayant activé les notifications. | Préférences de notification et identifiants nécessaires au ciblage; état de déduplication d’alertes. | Telegram et base applicative; détails des fournisseurs sportifs actifs à confirmer. | Durées non approuvées dans le dépôt; caches et tables de déduplication doivent être réexaminés périodiquement. |
+| Diagnostic et sécurité technique | Comprendre les erreurs, protéger le service et alerter l’administration. Personnes : utilisateurs concernés et exploitants. | Niveau, module, handler, résumé d’erreur assaini, classe d’exception; le code historique accepte également des contextes API/DB. | Sortie du processus et alertes administratives Telegram; rétention aval non déterminée. | Les alertes centrales sont minimisées par défaut depuis la fonctionnalité 686. Les autres `print`, systèmes d’hébergement, exports et journaux déjà produits nécessitent une revue de déploiement. |
+| Administration et gouvernance | Administrer les droits, changements de fonctionnalités et interventions. Personnes : administrateurs et utilisateurs touchés. | ID admin, rôle, action, date, parfois détail opérationnel. | Base applicative et accès admin Telegram/HTTP selon l’interface activée. | Durées et liste complète des personnes habilitées à confirmer. Les détails d’audit ne sont pas inclus dans l’export personnel générique. |
+
+## Hypothèses et mesures codées
+
+- L’identité d’un demandeur Telegram doit provenir du message/callback authentifié, jamais d’un ID cible libre saisi en texte.
+- `core.acces_donnees.verifier_acces_donnees()` est un contrôle explicite par ressource/action; il n’intercepte pas les helpers SQL génériques. Les appels sensibles doivent continuer d’y être raccordés lors de leur évolution.
+- `/exporter_mes_donnees` envoie un JSON en conversation privée avec les colonnes connues et allowlistées. Il exclut les IDs d’administrateurs, références techniques, preuve de paiement, motifs libres et journaux d’audit; les tables absentes sont vides, les colonnes inconnues sont exclues, et un schéma sans projection sûre fait échouer l’export complet.
+- La purge est limitée à `compteurs_jour` et `sessions_pronostic`; une politique explicite et `--execute` sont nécessaires pour supprimer. Aucune planification n’est activée automatiquement.
+- Les logs centraux omettent par défaut les contextes libres et les tracebacks et conservent un résumé assaini pour le diagnostic administratif. Le masquage demeure heuristique et ne nettoie pas rétroactivement les données déjà émises.
+
+## Points à valider par l’exploitant
+
+1. Responsable du traitement, finalités contractuelles, base légale et catégories particulières éventuelles.
+2. Fournisseurs réellement activés, contrats, régions, transferts, sous-traitants et copies conservées.
+3. Politique documentée de conservation par catégorie, y compris paiements, support, audit, logs et sauvegardes.
+4. Liste exhaustive des tables/colonnes de chaque déploiement et personnes ayant accès aux données sensibles.
+5. Parcours de support et de demande d’accès lorsque des tables d’extensions ou données de fournisseurs ne sont pas couvertes.
+
+Le registre structuré `core.privacy.operations.documenter_traitement()` expose une synthèse des traitements de ce document. Toute nouvelle table, fonctionnalité, destination ou automatisation exige une mise à jour concomitante et une vérification de l’inventaire des données.

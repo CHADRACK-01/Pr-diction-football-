@@ -10,16 +10,18 @@ Système de logs centralisé avec :
 - Métriques d'environnement (uptime, mémoire)
 """
 
-import os
-import sys
-import time
 import hashlib
+import os
+import re
+import sys
 import threading
+import time
 import traceback
-import requests
-from datetime import datetime, timezone, timedelta
 from collections import deque
-from typing import Optional, Dict, Any
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, Optional
+
+import requests
 
 from core.securite import nettoyer_html
 from core.utils.anonymisation import masquer_texte
@@ -28,7 +30,7 @@ from core.utils.anonymisation import masquer_texte
 # IMPORTS CONFIG (tolérants pour éviter les imports circulaires)
 # =========================================================
 try:
-    from config import TOKEN, ADMIN_ID, LOG_DEDUP_WINDOW_SEC, LOG_RECAP_INTERVAL_SEC
+    from config import ADMIN_ID, LOG_DEDUP_WINDOW_SEC, LOG_RECAP_INTERVAL_SEC, TOKEN
 except ImportError:
     TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
     ADMIN_ID_RAW = os.environ.get("ADMIN_ID", "").strip()
@@ -111,6 +113,25 @@ def _identifiants_contextuels(user_context: Optional[Dict]) -> list[str]:
 
 def _masquer(texte: Any, user_context: Optional[Dict] = None) -> str:
     return masquer_texte(str(texte), _identifiants_contextuels(user_context))
+
+
+def journaliser_minimal(
+    niveau: str,
+    module: str,
+    message: str,
+    handler: str | None = None,
+    user_context: dict[str, Any] | None = None,
+    exception: Exception | None = None,
+) -> str:
+    """Écrit un résumé court assaini, sans contexte libre ni identifiants."""
+    module_sûr = module if isinstance(module, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", module) else "BOT"
+    niveau_sûr = niveau.upper() if isinstance(niveau, str) and niveau.upper() in {"INFO", "WARNING", "ERROR", "CRITICAL"} else "INFO"
+    résumé = _masquer(str(message)[:240], user_context)
+    handler_sûr = handler if isinstance(handler, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,60}", handler) else None
+    suffixe = f" exception={type(exception).__name__}" if exception is not None else ""
+    ligne = f"[{module_sûr}]" + (f"[{handler_sûr}]" if handler_sûr else "") + f" {niveau_sûr}: {résumé}{suffixe}"
+    print(ligne)
+    return ligne
 
 
 def _formater_contexte(user_context: Optional[Dict], api_context: Optional[Dict],
@@ -242,7 +263,7 @@ def _envoyer_telegram_sync(texte: str) -> bool:
         res = requests.post(url, json=payload, timeout=5)
         if res.status_code != 200:
             # Ne PAS logguer via log_error (récursion infinie)
-            print(f"⚠️ Telegram a refusé le message ({res.status_code}) : {res.text[:200]}")
+            print(f"⚠️ Telegram a refusé le message (HTTP {res.status_code}).")
             return False
         return True
     except Exception as e:
@@ -257,7 +278,7 @@ def _envoyer_async(texte: str):
         try:
             _envoyer_telegram_sync(texte)
         except Exception as e:
-            print(f"⚠️ Erreur dans _envoyer_async : {e}")
+            print(f"⚠️ Erreur dans _envoyer_async ({type(e).__name__}).")
 
     t = threading.Thread(target=_worker, daemon=True)
     t.start()
@@ -284,14 +305,8 @@ def log_info(message: str, module: str = "BOT",
              db_context: dict[str, Any] | None = None,
              handler: str | None = None,
              extra: dict[str, Any] | None = None) -> None:
-    """Log une information normale (print seulement, pas de Telegram)."""
-    message = _masquer(message, user_context)
-    prefixe = f"[{module}]"
-    if handler:
-        prefixe += f"[{handler}]"
-    if user_context and user_context.get("user_id"):
-        prefixe += f"[user:{user_context['user_id']}]"
-    print(f"{prefixe} ℹ️ {message}")
+    """Log une information minimale, sans identifiant ajouté au préfixe."""
+    journaliser_minimal("INFO", module, message, handler, user_context)
 
 
 def log_warning(message: str, module: str = "BOT",
@@ -301,12 +316,9 @@ def log_warning(message: str, module: str = "BOT",
                 handler: str | None = None,
                 exception: Exception | None = None,
                 extra: dict[str, Any] | None = None) -> None:
-    """Log un avertissement + envoi Telegram (avec anti-flood)."""
-    message = _masquer(message, user_context)
-    prefixe = f"[{module}]"
-    if handler:
-        prefixe += f"[{handler}]"
-    print(f"{prefixe} ⚠️ {message}")
+    """Log un avertissement minimal + alerte assainie à l'administration."""
+    message = _masquer(str(message)[:240], user_context)
+    journaliser_minimal("WARNING", module, message, handler, user_context, exception)
 
     hash_cle = _hash_erreur(module, message)
     if not _doit_envoyer(hash_cle):
@@ -325,17 +337,9 @@ def log_warning(message: str, module: str = "BOT",
     if handler_final != "N/A":
         blocs.append(f"🔧 Handler : <code>{nettoyer_html(handler_final)}</code>")
 
-    ctx = _formater_contexte(user_context, api_context, db_context, None, extra)
-    if ctx:
-        blocs.append(ctx)
-
     blocs.append(f"\n📝 <b>Message</b> :\n{nettoyer_html(message)}")
-
     if exception:
-        trace = traceback.format_exc()
-        if trace and "NoneType: None" not in trace:
-            trace = _masquer(trace, user_context)
-            blocs.append(f"\n🔍 <b>Trace</b> :\n<pre>{nettoyer_html(trace[:2500])}</pre>")
+        blocs.append(f"\nType d'erreur : <code>{nettoyer_html(type(exception).__name__)}</code>")
 
     texte = "\n".join(blocs)
     _envoyer_async(texte)
@@ -348,17 +352,9 @@ def log_error(message: str, module: str = "BOT",
               handler: str | None = None,
               exception: Exception | None = None,
               extra: dict[str, Any] | None = None) -> None:
-    """Log une erreur + envoi Telegram détaillé (avec anti-flood)."""
-    message = _masquer(message, user_context)
-    prefixe = f"[{module}]"
-    if handler:
-        prefixe += f"[{handler}]"
-    print(f"{prefixe} ❌ {message}")
-
-    trace = ""
-    if exception:
-        trace = _masquer(traceback.format_exc(), user_context)
-        print(f"{prefixe} 🔥 TRACEBACK:\n{trace}")
+    """Log une erreur minimale + alerte assainie à l'administration."""
+    message = _masquer(str(message)[:240], user_context)
+    journaliser_minimal("ERROR", module, message, handler, user_context, exception)
 
     hash_cle = _hash_erreur(module, message)
     if not _doit_envoyer(hash_cle):
@@ -377,16 +373,10 @@ def log_error(message: str, module: str = "BOT",
     if handler_final != "N/A":
         blocs.append(f"🔧 Handler : <code>{nettoyer_html(handler_final)}</code>")
 
-    ctx = _formater_contexte(user_context, api_context, db_context, None, extra)
-    if ctx:
-        blocs.append(ctx)
-
     blocs.append(f"\n📝 <b>Message</b> :\n{nettoyer_html(message)}")
 
-    if trace and "NoneType: None" not in trace:
-        blocs.append(f"\n🔍 <b>Trace</b> :\n<pre>{nettoyer_html(trace[:2500])}</pre>")
-
-    blocs.append("\n" + _get_metriques())
+    if exception:
+        blocs.append(f"\nType d'erreur : <code>{nettoyer_html(type(exception).__name__)}</code>")
 
     texte = "\n".join(blocs)
     _envoyer_async(texte)
@@ -400,16 +390,8 @@ def log_critical(message: str, module: str = "BOT",
                  exception: Exception | None = None,
                  extra: dict[str, Any] | None = None) -> None:
     """Log une erreur critique (TOUJOURS envoyé, 3 fois, même en flood)."""
-    message = _masquer(message, user_context)
-    prefixe = f"[{module}]"
-    if handler:
-        prefixe += f"[{handler}]"
-    print(f"{prefixe} 🚨 CRITIQUE : {message}")
-
-    trace = ""
-    if exception:
-        trace = _masquer(traceback.format_exc(), user_context)
-        print(f"{prefixe} 🔥 TRACEBACK:\n{trace}")
+    message = _masquer(str(message)[:240], user_context)
+    journaliser_minimal("CRITICAL", module, message, handler, user_context, exception)
 
     date_str = datetime.now(TZ_KINSHASA).strftime("%d/%m/%Y à %H:%M:%S")
     handler_final = handler or _get_handler_depuis_stack() or "N/A"
@@ -423,16 +405,10 @@ def log_critical(message: str, module: str = "BOT",
     if handler_final != "N/A":
         blocs.append(f"🔧 Handler : <code>{nettoyer_html(handler_final)}</code>")
 
-    ctx = _formater_contexte(user_context, api_context, db_context, None, extra)
-    if ctx:
-        blocs.append(ctx)
-
     blocs.append(f"\n📝 <b>Message</b> :\n{nettoyer_html(message)}")
 
-    if trace and "NoneType: None" not in trace:
-        blocs.append(f"\n🔍 <b>Trace</b> :\n<pre>{nettoyer_html(trace[:2500])}</pre>")
-
-    blocs.append("\n" + _get_metriques())
+    if exception:
+        blocs.append(f"\nType d'erreur : <code>{nettoyer_html(type(exception).__name__)}</code>")
 
     texte = "\n".join(blocs)
 
@@ -445,11 +421,11 @@ def log_critical(message: str, module: str = "BOT",
 def log_canal_action(action: str, succes: bool, details: str = "",
                      user_context: dict[str, Any] | None = None) -> None:
     """Log spécifique pour les actions sur le canal."""
-    statut = "✅" if succes else "❌"
-    print(f"[CANAL] {statut} {action} - {details}")
+    statut = "SUCCES" if succes else "ECHEC"
+    journaliser_minimal("INFO" if succes else "WARNING", "CANAL", f"{statut}: {action}", user_context=user_context)
     if not succes:
         log_error(
-            message=f"Échec action canal : {action} - {details}",
+            message=f"Échec action canal : {action}",
             module="CANAL",
             user_context=user_context,
         )

@@ -1026,6 +1026,41 @@ FEATURE_IMPL: dict[str, dict[str, Any]] = {
         "dependances_externes": [],
         "statut_impl": "complete",
         "note": "Consentement versionné avant l'enregistrement du compte; handlers globaux bloquent les usages sans accord.",
+    },
+    "686": {
+        "impl_module": "core.utils.logs",
+        "impl_function": "journaliser_minimal",
+        "dependances_externes": [],
+        "statut_impl": "complete",
+        "note": "Résumé assaini par défaut; identifiants de préfixe, contexte libre et traceback retirés des alertes.",
+    },
+    "687": {
+        "impl_module": "core.acces_donnees",
+        "impl_function": "verifier_acces_donnees",
+        "dependances_externes": [],
+        "statut_impl": "complete",
+        "note": "Contrôle explicite propriétaire/admin par ressource et action, sans changer l'accès DB générique.",
+    },
+    "688": {
+        "impl_module": "core.privacy.operations",
+        "impl_function": "exporter_donnees_utilisateur",
+        "dependances_externes": [],
+        "statut_impl": "complete",
+        "note": "Export de colonnes allowlistées vers un document envoyé au demandeur en conversation privée.",
+    },
+    "689": {
+        "impl_module": "scripts.purge_donnees",
+        "impl_function": "main",
+        "dependances_externes": [],
+        "statut_impl": "complete",
+        "note": "CLI de purge à politiques explicitement fournies, simulation par défaut et option --execute.",
+    },
+    "690": {
+        "impl_module": "core.privacy.operations",
+        "impl_function": "documenter_traitement",
+        "dependances_externes": [],
+        "statut_impl": "complete",
+        "note": "Registre structuré des traitements observables, complété par la documentation avec inconnues signalées.",
     }
 }
 

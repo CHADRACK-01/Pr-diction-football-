@@ -4,7 +4,7 @@ Capture globale des erreurs non gérées :
 
 - Thread principal (``sys.excepthook``)
 - Threads secondaires (``threading.excepthook``)
-- Envoi Telegram détaillé via ``core.utils.logs``
+- Alerte minimale via ``core.utils.logs``
 - Fallback ``print`` si ``logs.py`` plante
 
 À appeler une seule fois au démarrage via :func:`activer_capture_globale`.
@@ -50,20 +50,16 @@ def _gerer_exception_non_geree(
             _ancien_excepthook(exc_type, exc_value, exc_traceback)
         return
 
-    tb = "".join(traceback.format_exception(exc_type, exc_value, exc_traceback))
-    print(f"🔥 ERREUR GLOBALE NON GÉRÉE :\n{tb}", file=sys.stderr)
-
     try:
         from core.utils.logs import log_error
         log_error(
-            message=f"Erreur non gérée : {exc_type.__name__} - {exc_value}",
+            message=f"Erreur non gérée : {exc_type.__name__}",
             module="GLOBAL",
             exception=exc_value,
             extra=_extraire_info_thread(),
         )
-    except Exception as e:
-        print(f"⚠️ Impossible d'envoyer l'erreur à l'admin : {e}", file=sys.stderr)
-        print(tb, file=sys.stderr)
+    except Exception:
+        print("Erreur globale non transmise à l'administration.", file=sys.stderr)
 
 
 def _gerer_exception_thread(args: tuple) -> None:
@@ -76,7 +72,6 @@ def _gerer_exception_thread(args: tuple) -> None:
     if not args or len(args) < 3:
         return
     exc_type, exc_value, exc_traceback = args[0], args[1], args[2]
-    thread = getattr(args, "thread", None) if hasattr(args, "thread") else None
     _gerer_exception_non_geree(exc_type, exc_value, exc_traceback)
 
 
