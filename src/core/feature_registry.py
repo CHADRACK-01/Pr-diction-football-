@@ -963,6 +963,34 @@ FEATURE_IMPL: dict[str, dict[str, Any]] = {
         "dependances_externes": [],
         "statut_impl": "complete",
         "note": "FAQ éditoriale locale disponible en commande Telegram.",
+    },
+    "677": {
+        "impl_module": "core.education.editorial",
+        "impl_function": "verifier_libelles",
+        "dependances_externes": [],
+        "statut_impl": "complete",
+        "note": "Audit mécanique des dictionnaires de traduction; ne remplace pas une relecture humaine.",
+    },
+    "678": {
+        "impl_module": "core.education.editorial",
+        "impl_function": "traduire_message",
+        "dependances_externes": [],
+        "statut_impl": "complete",
+        "note": "Utilise le système de traduction existant et son fallback français.",
+    },
+    "679": {
+        "impl_module": "core.education.editorial",
+        "impl_function": "rediger_notes_version",
+        "dependances_externes": [],
+        "statut_impl": "complete",
+        "note": "Formate uniquement les changements fournis et confirmés.",
+    },
+    "680": {
+        "impl_module": "core.education.editorial",
+        "impl_function": "expliquer_statistiques",
+        "dependances_externes": [],
+        "statut_impl": "complete",
+        "note": "Explique les principales mesures avec avertissements sur leur portée et l'incertitude.",
     }
 }
 
