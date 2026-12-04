@@ -65,7 +65,7 @@ class ServiceParis:
     ) -> dict[str, float]:
         """Calcule le montant du cash-out.
 
-        Formule : gain_actuel = mise * cote_actuelle / cote_initiale
+        Formule : gain_actuel = mise * cote_initiale / cote_actuelle
         (approximation simplifiée pour le cash-out total).
 
         Args:
@@ -81,7 +81,7 @@ class ServiceParis:
 
         gain_potentiel = mise * cote_initiale
         # Le cash-out estime la valeur actuelle du ticket
-        montant_cashout = mise * (cote_actuelle / cote_initiale)
+        montant_cashout = mise * (cote_initiale / cote_actuelle)
         benefice_net = montant_cashout - mise
 
         return {
@@ -109,6 +109,8 @@ class ServiceParis:
         Returns:
             Dictionnaire avec montant_encaisse, mise_restante, benefice_partiel.
         """
+        if mise <= 0 or cote_initiale <= 1.0 or cote_actuelle <= 1.0:
+            return {"montant_encaisse": 0.0, "mise_restante": 0.0, "benefice_partiel": 0.0}
         if not (0.0 < fraction <= 1.0):
             return {"montant_encaisse": 0.0, "mise_restante": mise, "benefice_partiel": 0.0}
 

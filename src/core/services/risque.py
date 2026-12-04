@@ -33,7 +33,7 @@ class ServiceRisque:
             Dictionnaire {autorisee, plafond, montant, raison}.
         """
         plafond = bankroll.plafond_mise()
-        autorisee = montant <= plafond
+        autorisee = 0 < montant <= plafond
 
         return {
             "autorisee": autorisee,
@@ -42,7 +42,7 @@ class ServiceRisque:
             "pourcentage_bankroll": (montant / bankroll.montant_total * 100)
             if bankroll.montant_total > 0
             else 0.0,
-            "raison": None if autorisee else "Mise dépasse le plafond de la bankroll",
+            "raison": None if autorisee else ("Mise invalide (doit être positive)" if montant <= 0 else "Mise dépasse le plafond de la bankroll"),
         }
 
     def calculer_mise_kelly(

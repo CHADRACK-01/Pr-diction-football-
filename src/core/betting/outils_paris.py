@@ -61,6 +61,8 @@ def generer_ticket_semaine_pdf(selections: list[dict[str, Any]], mise: float) ->
     """
     try:
         import secrets
+        if mise <= 0:
+            raise ValueError("La mise doit être strictement positive.")
         cote_totale = 1.0
         for s in selections:
             cote_totale *= float(s.get("cote", 1.0))

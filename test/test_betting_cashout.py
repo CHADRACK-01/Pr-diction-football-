@@ -22,20 +22,20 @@ def test_calculer_cashout_total_gain():
     resultat = calculer_cashout(mise, cote_initiale, cote_actuelle)
     assert resultat["mise"] == 1000.0
     assert resultat["gain_potentiel"] == 2000.0
-    assert resultat["montant_cashout"] == 750.0
-    assert resultat["benefice_net"] == -250.0
+    assert resultat["montant_cashout"] == 1333.33
+    assert resultat["benefice_net"] == 333.33
 
 
-def test_calculer_cashout_cote_baissse_perte():
+def test_calculer_cashout_cote_baisse_gain():
     resultat = calculer_cashout(500.0, 3.0, 2.0)
-    assert resultat["montant_cashout"] == 333.33
-    assert resultat["benefice_net"] == -166.67
+    assert resultat["montant_cashout"] == 750.0
+    assert resultat["benefice_net"] == 250.0
 
 
-def test_calculer_cashout_cote_augmente_gain():
+def test_calculer_cashout_cote_augmente_perte():
     resultat = calculer_cashout(1000.0, 2.0, 3.0)
-    assert resultat["montant_cashout"] == 1500.0
-    assert resultat["benefice_net"] == 500.0
+    assert resultat["montant_cashout"] == 666.67
+    assert resultat["benefice_net"] == -333.33
 
 
 def test_calculer_cashout_mise_invalide():
@@ -59,9 +59,9 @@ def test_calculer_cashout_partiel():
         cote_actuelle=1.5,
         fraction=0.5,
     )
-    assert resultat["montant_encaisse"] == 375.0
+    assert resultat["montant_encaisse"] == 666.67
     assert resultat["mise_restante"] == 500.0
-    assert resultat["benefice_partiel"] == -125.0
+    assert resultat["benefice_partiel"] == 166.67
 
 
 def test_calculer_cashout_partiel_fraction_invalide():
@@ -78,7 +78,7 @@ def test_calculer_cashout_partiel_fraction_un():
         cote_actuelle=1.5,
         fraction=1.0,
     )
-    assert resultat["montant_encaisse"] == 750.0
+    assert resultat["montant_encaisse"] == 1333.33
     assert resultat["mise_restante"] == 0.0
 
 
@@ -89,7 +89,7 @@ def test_est_interessant_cashout_ratio_suffisant():
 
 def test_est_interessant_cashout_ratio_insuffisant():
     assert est_interessant_cashout(2.0, 1.0, seuil_min=1.1) is False
-    assert est_interessant_cashout(2.0, 1.5, seuil_min=0.9) is False
+    assert est_interessant_cashout(1.5, 2.0, seuil_min=0.9) is False
 
 
 def test_est_interessant_cashout_cote_invalide():

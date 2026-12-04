@@ -392,7 +392,7 @@ def predire_match_v2(
         if "1N2" in models:
             result["p_h"], result["p_d"], result["p_a"] = _probas_1n2(models["1N2"], X)
         else:
-            result["p_h"], result["p_d"], result["p_a"] = 0.33, 0.33, 0.33
+            return {"erreur": "Modèle 1N2 indisponible."}
 
         # --- Doubles chances (dérivées du 1N2, source unique) ---
         result["dc_1x"] = result["p_h"] + result["p_d"]

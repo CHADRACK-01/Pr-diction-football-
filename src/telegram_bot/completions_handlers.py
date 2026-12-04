@@ -114,7 +114,7 @@ def enregistrer_completions_handlers(bot):
     def cmd_antiperte(message):
         resultats = message.text.split()[1:]
         resultat = evaluer_plan_anti_perte(resultats)
-        statut = "ACTIF — seuls les paris sécurisés sont proposés" if resultat["active"] else "Normal"
+        statut = resultat.get("raison") or resultat.get("conseil") or "Normal"
         bot.reply_to(message, f"🛡️ <b>Plan anti-perte :</b> {statut}", parse_mode="HTML")
 
     @bot.message_handler(commands=["cashpartiel"])

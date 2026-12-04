@@ -111,11 +111,11 @@ def test_generer_combine_par_risque_cible_invalide():
 
 
 def test_generer_combine_par_risque_valide():
-    resultat = generer_combine_par_risque(PREDICTIONS, cote_cible=2.0)
+    resultat = generer_combine_par_risque(PREDICTIONS, cote_cible=1.5)
     assert resultat is not None
     assert "selections" in resultat
     assert "cote_totale" in resultat
-    assert resultat["cote_cible"] == 2.0
+    assert resultat["cote_cible"] == 1.5
 
 
 def test_assurance_combine_vide():

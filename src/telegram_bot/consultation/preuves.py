@@ -44,7 +44,7 @@ def enregistrer_preuves_handlers(bot):
 
             texte = (
                 "📊 HISTORIQUE VÉRIFIABLE\n\n"
-                "30 derniers jours :\n"
+                "30 derniers pronostics enregistrés :\n"
                 f"✅ Gagnés : {gagnes}\n"
                 f"❌ Perdus : {perdus}\n"
                 f"🎯 Taux de réussite : {taux}%\n\n"

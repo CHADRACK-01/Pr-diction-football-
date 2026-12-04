@@ -119,6 +119,14 @@ def matrice_scores(
     return grille
 
 
+def _grille_brute(lambda_home: float, lambda_away: float, max_buts: int) -> dict[tuple[int, int], float]:
+    """Grille Poisson NON renormalisée, avec une borne assez large pour couvrir ~toute la loi."""
+    borne = max(int(max_buts), int(math.ceil(max(lambda_home, lambda_away) + 10 * math.sqrt(max(lambda_home, lambda_away, 0.0)) + 10)))
+    ph = [proba_poisson(k, lambda_home) for k in range(borne + 1)]
+    pa = [proba_poisson(k, lambda_away) for k in range(borne + 1)]
+    return {(i, j): ph[i] * pa[j] for i in range(borne + 1) for j in range(borne + 1)}
+
+
 def proba_1n2(
     lambda_home: float,
     lambda_away: float,
@@ -134,7 +142,7 @@ def proba_1n2(
     Returns:
         Dictionnaire {'p_h': ..., 'p_d': ..., 'p_a': ...} avec somme = 1.
     """
-    grille = matrice_scores(lambda_home, lambda_away, max_buts)
+    grille = _grille_brute(lambda_home, lambda_away, max_buts)
     p_h = sum(proba for (i, j), proba in grille.items() if i > j)
     p_d = sum(proba for (i, j), proba in grille.items() if i == j)
     p_a = sum(proba for (i, j), proba in grille.items() if i < j)
@@ -163,7 +171,7 @@ def proba_over_under(
     Returns:
         Dictionnaire {'over': ..., 'under': ...} avec somme = 1.
     """
-    grille = matrice_scores(lambda_home, lambda_away, max_buts)
+    grille = _grille_brute(lambda_home, lambda_away, max_buts)
     p_over = sum(proba for (i, j), proba in grille.items() if (i + j) > seuil)
     p_under = sum(proba for (i, j), proba in grille.items() if (i + j) <= seuil)
     total = p_over + p_under
@@ -188,10 +196,7 @@ def proba_btts(
     Returns:
         Dictionnaire {'btts_oui': ..., 'btts_non': ...} avec somme = 1.
     """
-    grille = matrice_scores(lambda_home, lambda_away, max_buts)
-    p_oui = sum(
-        proba for (i, j), proba in grille.items() if i >= 1 and j >= 1
-    )
+    p_oui = (1.0 - math.exp(-max(lambda_home, 0.0))) * (1.0 - math.exp(-max(lambda_away, 0.0)))
     p_non = 1.0 - p_oui
     return {
         "btts_oui": p_oui,
@@ -217,10 +222,10 @@ def top_scores(
         Liste de ``(buts_domicile, buts_exterieur, probabilite)`` triée par
         probabilité décroissante.
     """
-    grille = matrice_scores(lambda_home, lambda_away, max_buts)
     scores = [
-        (i, j, proba)
-        for (i, j), proba in grille.items()
+        (i, j, proba_poisson(i, lambda_home) * proba_poisson(j, lambda_away))
+        for i in range(max_buts + 1)
+        for j in range(max_buts + 1)
     ]
     scores.sort(key=lambda x: x[2], reverse=True)
     return scores[:top]
@@ -233,5 +238,4 @@ def proba_over(
     max_buts: int = POISSON_MAX_BUTS,
 ) -> float:
     """Probabilité que le total de buts dépasse ``seuil`` (Over)."""
-    grille = matrice_scores(lambda_home, lambda_away, max_buts)
-    return sum(proba for (i, j), proba in grille.items() if (i + j) > seuil)
+    return proba_over_under(lambda_home, lambda_away, seuil, max_buts)["over"]

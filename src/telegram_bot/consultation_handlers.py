@@ -6,6 +6,7 @@ Handlers des commandes de consultation :
 /cashout, /bankroll (/mise), /preuves, /devise, /codepromo, /utilisercode.
 """
 
+import re
 from core.data.consultation import (
     calculer_fiabilite_par_championnat,
     formater_fiabilite,
@@ -319,17 +320,21 @@ def enregistrer_cashout_handlers(bot):
 
         try:
             # Récupérer les équipes (les 3 premiers mots après la commande)
-            match_str = " ".join(args[1:4])  # Chelsea vs Arsenal
-            if " vs " not in match_str.lower():
+            reste = args[1:]
+            nombres = []
+            while reste and len(nombres) < 2 and re.fullmatch(r"\d+(?:[.,]\d+)?", reste[-1]):
+                nombres.insert(0, reste.pop().replace(",", "."))
+            match_str = " ".join(reste)
+            if " vs " not in match_str or not nombres:
                 bot.reply_to(message, "❌ Format : <code>/cashout Equipe1 vs Equipe2 MISE COTE</code>", parse_mode="HTML")
                 return
 
-            equipes = match_str.split(" vs ")
+            equipes = match_str.split(" vs ", 1)
             home_team = equipes[0].strip()
             away_team = equipes[1].strip()
 
-            mise = float(args[4])
-            cote_initiale = float(args[5]) if len(args) > 5 else 2.00
+            mise = float(nombres[0])
+            cote_initiale = float(nombres[1]) if len(nombres) > 1 else 2.00
 
             bot.reply_to(message, f"⏳ Calcul du cash-out pour <b>{home_team} vs {away_team}</b>...", parse_mode="HTML")
 

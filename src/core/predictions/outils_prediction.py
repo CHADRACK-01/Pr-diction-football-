@@ -91,13 +91,15 @@ def stats_ia_temps_reel() -> dict[str, Any]:
         Dictionnaire {succes, stats, precision, total_pronos}.
     """
     try:
-        stats = {
-            "precision_globale": 0.68,
-            "taux_reussite_24h": 0.72,
-            "total_pronos_24h": 142,
-            "derniere_mise_a_jour": "2026-11-25T01:00:00Z",
+        # Aucune source mesurée n'est branchée ici : ne jamais afficher de chiffres inventés.
+        return {
+            "succes": False,
+            "stats": None,
+            "precision": None,
+            "total_pronos": None,
+            "message": "Statistiques en temps réel indisponibles (aucun résultat vérifié).",
         }
-        log_info("Stats IA temps réel récupérées", "PRÉDICTION")
+        stats: dict[str, Any] = {}
         return {
             "succes": True,
             "stats": stats,
@@ -195,7 +197,9 @@ def generer_debrief_apres_match(match_id: int, score_final: str, prono_utilisate
         Dictionnaire {succes, debrief, resultat}.
     """
     try:
-        gagna = prono_utilisateur == prono_modele
+        buts_h, buts_a = (int(x) for x in str(score_final).replace(":", "-").split("-", 1))
+        issue = "1" if buts_h > buts_a else ("X" if buts_h == buts_a else "2")
+        gagna = issue in str(prono_utilisateur).upper().replace("N", "X")
         debrief = (
             f"Match {match_id} terminé : {score_final}. "
             f"Votre prono : {prono_utilisateur} | Modèle : {prono_modele}. "

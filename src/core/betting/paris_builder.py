@@ -357,7 +357,7 @@ def generer_combine_par_risque(
         if cote_totale >= cote_cible * 0.9:  # Atteint 90% de la cible
             break
 
-    if not selections:
+    if not selections or not (cote_cible * 0.9 <= cote_totale <= cote_cible * 1.1):
         return None
 
     log_info(

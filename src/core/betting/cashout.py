@@ -22,7 +22,7 @@ def calculer_cashout(
 ) -> dict[str, float]:
     """Calcule le cash-out total d'un pari.
 
-    Formule : montant_cashout = mise * (cote_actuelle / cote_initiale)
+    Formule : montant_cashout = mise * (cote_initiale / cote_actuelle)
 
     Cette approximation suppose que la probabilité implicite du ticket
     reste proportionnelle au ratio des cotes.
@@ -46,7 +46,7 @@ def calculer_cashout(
         raise ValueError("La cote actuelle doit être > 1.0.")
 
     gain_potentiel = mise * cote_initiale
-    montant_cashout = mise * (cote_actuelle / cote_initiale)
+    montant_cashout = mise * (cote_initiale / cote_actuelle)
     benefice_net = montant_cashout - mise
 
     log_info(
@@ -93,8 +93,8 @@ def calculer_cashout_partiel(
     if not (0.0 < fraction <= 1.0):
         raise ValueError("La fraction doit être comprise entre 0 et 1 (exclus de 0).")
 
-    cashout_total = calculer_cashout(mise, cote_initiale, cote_actuelle)
-    montant_encaisse = cashout_total["montant_cashout"] * fraction
+    calculer_cashout(mise, cote_initiale, cote_actuelle)  # validations
+    montant_encaisse = mise * (cote_initiale / cote_actuelle) * fraction
     mise_restante = mise * (1.0 - fraction)
     benefice_partiel = montant_encaisse - (mise * fraction)
 
@@ -128,14 +128,14 @@ def est_interessant_cashout(
     Args:
         cote_initiale: Cote initiale du pari.
         cote_actuelle: Cote actuelle.
-        seuil_min: Ratio minimum cote_actuelle / cote_initiale pour accepter.
+        seuil_min: Ratio minimum cote_initiale / cote_actuelle pour accepter.
 
     Returns:
         True si le cash-out est intéressant.
     """
     if cote_initiale <= 1.0 or cote_actuelle <= 1.0:
         return False
-    ratio = cote_actuelle / cote_initiale
+    ratio = cote_initiale / cote_actuelle
     return ratio >= seuil_min
 
 

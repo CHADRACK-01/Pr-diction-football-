@@ -91,6 +91,8 @@ def detecter_derby(equipe_home, equipe_away):
         frozenset(("Liverpool", "Everton")),
         frozenset(("TP Mazembe", "AS Vita Club")),
     }
+    if equipe_home == equipe_away:
+        return False
     for paire in derbys:
         if equipe_home in paire and equipe_away in paire:
             return True
