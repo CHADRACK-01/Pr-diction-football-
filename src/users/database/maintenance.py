@@ -199,6 +199,7 @@ def _assurer_schema_catalogue(conn):
             module="DATABASE",
             exception=e,
         )
+        raise RuntimeError("Impossible de créer les tables du catalogue") from e
     _ajouter_colonnes_manquantes(conn, "fonctionnalites_actives", colonnes_features)
 
 
@@ -250,6 +251,7 @@ def initialiser_tables():
                     hy INTEGER, ay INTEGER, hr INTEGER, ar INTEGER,
                     b365h REAL, b365d REAL, b365a REAL,
                     competition TEXT,
+                    saison TEXT,
                     UNIQUE(date, home_team, away_team, competition)
                 )
             """,
@@ -388,6 +390,7 @@ def initialiser_tables():
             "hr": "INTEGER", "ar": "INTEGER",
             "b365h": "REAL", "b365d": "REAL", "b365a": "REAL",
         }
+        colonnes_matchs["saison"] = "TEXT"
         _ajouter_colonnes_manquantes(conn, "matchs", colonnes_matchs)
 
         colonnes_resultats = {
@@ -406,6 +409,17 @@ def initialiser_tables():
             "date_maj": "TEXT",
         }
         _ajouter_colonnes_manquantes(conn, "sessions_pronostic", colonnes_sessions)
+
+        # Catalogue : toujours migrer après la création des tables de base.
+        _assurer_schema_catalogue(conn)
+
+        _creer_table(conn, "cache_equipes", """
+            CREATE TABLE IF NOT EXISTS cache_equipes (
+                competition TEXT PRIMARY KEY,
+                equipes TEXT NOT NULL,
+                date_maj TEXT NOT NULL
+            )
+        """)
 
         try:
             result = conn.execute(

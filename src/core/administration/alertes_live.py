@@ -84,7 +84,7 @@ def verifier_buts_live(
         resultat = fournisseur.get_matchs_live()
         if not resultat.succes:
             log_error(f"Impossible de récupérer les matchs live : {resultat.erreur}", "ALERTES_LIVE")
-            return 0
+            raise RuntimeError("Fournisseur live indisponible")
 
         destinataires = get_utilisateurs_notifies()
         conn = get_connection()
@@ -145,7 +145,7 @@ def verifier_buts_live(
             conn.close()
     except Exception as exc:
         log_error("Erreur lors de la vérification des buts live", "ALERTES_LIVE", exception=exc)
-        return 0
+        raise
 
 
 def formater_alerte_but(

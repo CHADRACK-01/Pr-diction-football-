@@ -7,6 +7,7 @@ Handlers des commandes de consultation :
 """
 
 import re
+from html import escape as escape_html
 from core.data.consultation import (
     calculer_fiabilite_par_championnat,
     formater_fiabilite,
@@ -75,11 +76,11 @@ def enregistrer_momentum_handlers(bot):
             return
 
         nom_equipe = args[1].strip()
-        bot.reply_to(message, f"⏳ Analyse de la série de <b>{nom_equipe}</b>...", parse_mode="HTML")
+        bot.reply_to(message, f"⏳ Analyse de la série de <b>{escape_html(nom_equipe)}</b>...", parse_mode="HTML")
 
         try:
             resultat = calculer_serie_equipe(nom_equipe)
-            texte = formater_serie(nom_equipe, resultat)
+            texte = formater_serie(escape_html(nom_equipe), resultat)
             bot.reply_to(message, texte, parse_mode="HTML")
         except Exception as e:
             log_error(f"Erreur calcul série pour {nom_equipe}", "MOMENTUM", exception=e)
@@ -110,18 +111,18 @@ def enregistrer_pieges_handlers(bot):
             home_team = match[0].strip()
             away_team = match[1].strip()
 
-            bot.reply_to(message, f"⏳ Analyse de <b>{home_team} vs {away_team}</b>...", parse_mode="HTML")
+            bot.reply_to(message, f"⏳ Analyse de <b>{escape_html(home_team)} vs {escape_html(away_team)}</b>...", parse_mode="HTML")
 
             resultat = detecter_piege(home_team, away_team)
             
             if resultat["est_piege"]:
                 texte = f"⚠️ <b>ATTENTION : MATCH PIÈGE</b>\n\n"
-                texte += f"🏟️ {home_team} vs {away_team}\n\n"
-                texte += f"🔍 <b>Raisons :</b>\n{resultat['raison']}\n\n"
+                texte += f"🏟️ {escape_html(home_team)} vs {escape_html(away_team)}\n\n"
+                texte += f"🔍 <b>Raisons :</b>\n{escape_html(str(resultat['raison']))}\n\n"
                 texte += "💡 <i>Sois prudent sur ce match.</i>"
             else:
                 texte = f"✅ <b>Match sans piège détecté</b>\n\n"
-                texte += f"🏟️ {home_team} vs {away_team}\n\n"
+                texte += f"🏟️ {escape_html(home_team)} vs {escape_html(away_team)}\n\n"
                 texte += "💡 <i>Ce match ne présente pas de risque particulier.</i>"
 
             bot.reply_to(message, texte, parse_mode="HTML")
@@ -147,10 +148,12 @@ def enregistrer_comparateur_handlers(bot):
             return
 
         nom_equipe = args[1].strip()
-        bot.reply_to(message, f"⏳ Analyse de <b>{nom_equipe}</b>...", parse_mode="HTML")
+        bot.reply_to(message, f"⏳ Analyse de <b>{escape_html(nom_equipe)}</b>...", parse_mode="HTML")
 
         try:
             stats = analyser_domicile_exterieur(nom_equipe)
+            if stats and "nom" in stats:
+                stats = {**stats, "nom": escape_html(str(stats["nom"]))}
             texte = formater_comparateur(stats)
             bot.reply_to(message, texte, parse_mode="HTML")
         except Exception as e:
@@ -182,7 +185,7 @@ def enregistrer_meteo_handlers(bot):
             home_team = match[0].strip()
             away_team = match[1].strip()
 
-            bot.reply_to(message, f"⏳ Analyse météo pour <b>{home_team} vs {away_team}</b>...", parse_mode="HTML")
+            bot.reply_to(message, f"⏳ Analyse météo pour <b>{escape_html(home_team)} vs {escape_html(away_team)}</b>...", parse_mode="HTML")
 
             # On devine la ville de l'équipe à domicile
             ville = obtenir_ville_equipe(home_team)
@@ -190,7 +193,7 @@ def enregistrer_meteo_handlers(bot):
             # On récupère la vraie météo (ou une valeur neutre)
             meteo = obtenir_meteo_reelle(ville)
             
-            texte = formater_alerte_meteo(home_team, away_team, meteo)
+            texte = formater_alerte_meteo(escape_html(home_team), escape_html(away_team), meteo)
             
             bot.reply_to(message, texte, parse_mode="HTML")
 
@@ -216,7 +219,7 @@ def enregistrer_favoris_handlers(bot):
             else:
                 texte = "📋 <b>TES ÉQUIPES FAVORITES</b>\n\n"
                 for i, equipe in enumerate(favoris, 1):
-                    texte += f"{i}. {equipe}\n"
+                    texte += f"{i}. {escape_html(str(equipe))}\n"
                 texte += f"\n📊 {len(favoris)}/5 équipes\n"
                 texte += "\nPour supprimer : <code>/favoris supprimer NOM_EQUIPE</code>"
 
@@ -270,7 +273,7 @@ def enregistrer_bookmakers_handlers(bot):
             away_team = away_parts[0].strip()
             sport = away_parts[1] if len(away_parts) > 1 else "soccer_epl"
 
-            bot.reply_to(message, f"⏳ Récupération des cotes pour <b>{home_team} vs {away_team}</b>...", parse_mode="HTML")
+            bot.reply_to(message, f"⏳ Récupération des cotes pour <b>{escape_html(home_team)} vs {escape_html(away_team)}</b>...", parse_mode="HTML")
 
             resultats = get_cotes_match(home_team, away_team, sport)
             # Historique horodaté : aucun appel API en plus, on garde ce qui vient d'être lu
@@ -286,13 +289,13 @@ def enregistrer_bookmakers_handlers(bot):
             except Exception as e_hist:
                 log_error("Historique des cotes non enregistré", "BOOKMAKERS", exception=e_hist)
             
-            texte = formater_comparateur_bookmakers(home_team, away_team, resultats)
+            texte = formater_comparateur_bookmakers(escape_html(home_team), escape_html(away_team), resultats)
             if alertes_chute:
                 lignes = ["\n📉 <b>Chute de cote détectée</b>"]
                 for bk, chute in alertes_chute:
                     for issue in chute["chutes"]:
                         var = chute["variations"][issue]
-                        nom = {"home": home_team, "draw": "Nul", "away": away_team}[issue]
+                        nom = {"home": escape_html(home_team), "draw": "Nul", "away": escape_html(away_team)}[issue]
                         lignes.append(f"• {bk} : {nom} −{var * 100:.1f} % depuis la dernière observation")
                 texte += "\n".join(lignes)
             
@@ -336,7 +339,7 @@ def enregistrer_cashout_handlers(bot):
             mise = float(nombres[0])
             cote_initiale = float(nombres[1]) if len(nombres) > 1 else 2.00
 
-            bot.reply_to(message, f"⏳ Calcul du cash-out pour <b>{home_team} vs {away_team}</b>...", parse_mode="HTML")
+            bot.reply_to(message, f"⏳ Calcul du cash-out pour <b>{escape_html(home_team)} vs {escape_html(away_team)}</b>...", parse_mode="HTML")
 
             # Récupérer la cote actuelle
             cote_actuelle = get_cote_actuelle(home_team, away_team)
@@ -348,7 +351,7 @@ def enregistrer_cashout_handlers(bot):
             # Calculer le cash-out
             cashout = simuler_cashout(mise, cote_initiale, cote_actuelle)
 
-            texte = formater_cashout(home_team, away_team, mise, cote_initiale, cote_actuelle, cashout)
+            texte = formater_cashout(escape_html(home_team), escape_html(away_team), mise, cote_initiale, cote_actuelle, cashout)
             bot.reply_to(message, texte, parse_mode="HTML")
 
         except ValueError:

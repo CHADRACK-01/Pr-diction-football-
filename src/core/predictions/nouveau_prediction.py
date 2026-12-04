@@ -20,6 +20,7 @@ from typing import Any
 import numpy as np
 
 from core.predictions.ml_model import global_model_data
+from core.predictions.contrat_modele import ContratInvalide, normaliser_sortie_1n2
 from users.database import db_fetchall
 
 from core.utils.logs import log_info, log_error, log_warning
@@ -236,7 +237,11 @@ def _get_h2h(
     params = [home_team, away_team, away_team, home_team]
     if avant_date:
         query += " AND date < ?"
-        params.append(avant_date)
+        # Les dates historiques peuvent être stockées sans heure (YYYY-MM-DD).
+        # Comparées lexicalement à un cutoff horodaté, elles paraîtraient
+        # antérieures à l'heure de kickoff, même le jour du match. Seuls les
+        # jours strictement antérieurs sont alors certains d'être historiques.
+        params.append(avant_date[:10])
     query += " ORDER BY date DESC LIMIT 5"
     rows = db_fetchall(query, params=params)
     if not rows:
@@ -283,17 +288,10 @@ def _probas_1n2(modele: Any, X: np.ndarray) -> tuple[float, float, float]:
     Returns:
         Tuple (p_home, p_draw, p_away) dans [0, 1].
     """
-    classes_brutes = list(getattr(modele, "classes_", []))
-    classes = [CLASSES_1N2_CONTRAT.get(c, c) for c in classes_brutes]
-    probas = modele.predict_proba(X)[0]
-    mapping = dict(zip(classes, probas))
-    if {"H", "D", "A"}.issubset(mapping.keys()):
-        return float(mapping["H"]), float(mapping["D"]), float(mapping["A"])
-    log_warning(
-        f"Classes 1N2 inattendues : {classes_brutes} — repli sur l'ordre p[0], p[1], p[2]",
-        "PREDICTION",
-    )
-    return float(probas[0]), float(probas[1]), float(probas[2])
+    classes = getattr(modele, "classes_", None)
+    if classes is None:
+        raise ContratInvalide("Le modèle 1N2 n'expose pas ses classes.")
+    return normaliser_sortie_1n2(classes, modele.predict_proba(X))
 
 
 def _proba_classe_positive(modele: Any, X: np.ndarray) -> float | None:

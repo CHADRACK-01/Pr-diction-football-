@@ -143,30 +143,13 @@ LIMITE_FREE_JOUR = 3
 LIMITE_PREMIUM_JOUR = 100
 
 # =========================================================
-# TAUX DE CHANGE (CDF par Star)
-# =========================================================
-TAUX_CDF_PAR_STAR = int(os.environ.get("TAUX_CDF_PAR_STAR", "40"))
-
-# =========================================================
-# LOGS TELEGRAM
-# =========================================================
-LOG_DEDUP_WINDOW_SEC = int(os.environ.get("LOG_DEDUP_WINDOW_SEC", "60"))
-LOG_RECAP_INTERVAL_SEC = int(os.environ.get("LOG_RECAP_INTERVAL_SEC", "3600"))
-
-# =========================================================
-# SEUILS PRÉDICTIFS
+# VALIDATION NUMÉRIQUE DES VARIABLES D'ENVIRONNEMENT
 # =========================================================
 _ERREURS_ENV = []
 
 
 def _lire_flottant(nom, defaut, mini, maxi):
-    """
-    Lit un seuil flottant depuis os.environ en contrôlant ses bornes.
-
-    Retourne ``defaut`` si la variable est absente. Si la variable est
-    présente mais non numérique ou hors bornes, l'échec est consigné dans
-    ``_ERREURS_ENV`` et ``None`` est retourné (aucun défaut silencieux).
-    """
+    """Lit un flottant borné ; les valeurs invalides sont remontées au démarrage."""
     brut = os.environ.get(nom)
     if brut is None or brut.strip() == "":
         return defaut
@@ -182,13 +165,7 @@ def _lire_flottant(nom, defaut, mini, maxi):
 
 
 def _lire_entier(nom, defaut, mini, maxi):
-    """
-    Lit un seuil entier depuis os.environ en contrôlant ses bornes.
-
-    Retourne ``defaut`` si la variable est absente. Si la variable est
-    présente mais non entière ou hors bornes, l'échec est consigné dans
-    ``_ERREURS_ENV`` et ``None`` est retourné (aucun défaut silencieux).
-    """
+    """Lit un entier borné ; défaut seulement si variable absente ou vide."""
     brut = os.environ.get(nom)
     if brut is None or brut.strip() == "":
         return defaut
@@ -203,6 +180,22 @@ def _lire_entier(nom, defaut, mini, maxi):
     return valeur
 
 
+# =========================================================
+# TAUX DE CHANGE (CDF par Star)
+# =========================================================
+# 1..1 000 000 CDF/Star : positif et borné contre une configuration aberrante.
+TAUX_CDF_PAR_STAR = _lire_entier("TAUX_CDF_PAR_STAR", 40, 1, 1_000_000)
+
+# =========================================================
+# LOGS TELEGRAM
+# =========================================================
+# Durées positives : déduplication <= 1 jour ; récapitulatif <= 30 jours.
+LOG_DEDUP_WINDOW_SEC = _lire_entier("LOG_DEDUP_WINDOW_SEC", 60, 1, 86_400)
+LOG_RECAP_INTERVAL_SEC = _lire_entier("LOG_RECAP_INTERVAL_SEC", 3600, 1, 2_592_000)
+
+# =========================================================
+# SEUILS PRÉDICTIFS
+# =========================================================
 # Seuils prédictifs complémentaires, surchargeables par l'environnement.
 SEUIL_DIVERGENCE_DC = _lire_flottant("SEUIL_DIVERGENCE_DC", 0.05, 0.0, 1.0)
 COEF_AVANTAGE_TERRAIN = _lire_flottant("COEF_AVANTAGE_TERRAIN", 0.10, 0.0, 1.0)

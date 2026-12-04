@@ -203,13 +203,20 @@ Variables optionnelles :
 - `API_FOOTBALL_KEY_1`
 - `API_FOOTBALL_KEY_2`
 - `AIRTEL_API_KEY` + `AIRTEL_API_URL`
+- `AIRTEL_API_ALLOWED_HOSTS` (hôtes HTTPS autorisés pour l’API Airtel)
 - `ORANGE_API_KEY` + `ORANGE_API_URL`
+- `ORANGE_API_ALLOWED_HOSTS` (hôtes HTTPS autorisés pour l’API Orange)
 - `MPESA_API_KEY` + `MPESA_API_URL`
+- `MPESA_API_ALLOWED_HOSTS` (hôtes HTTPS autorisés pour l’API M-Pesa)
 - `CANAL_USERNAME`
 - `CANAL_LIEN`
 - `MODE_TEST` (`true` ou `false`)
 - `MODE_VITRINE` (`true` ou `false`)
 - `RENDER` (`true` pour utiliser le dossier `/tmp/data`)
+
+Pour chaque fournisseur Mobile Money activé, renseigner la variable `*_API_ALLOWED_HOSTS` correspondante avec les noms d’hôtes de l’API officielle (liste séparée par des virgules, sans schéma ni chemin). Les URL de paiement sont refusées si leur hôte n’est pas explicitement autorisé.
+
+L’historique personnel des pronostics reste temporairement désactivé : les enregistrements historiques ne stockent pas l’identifiant Telegram de leur propriétaire. Ne pas afficher les anciennes lignes globales comme données personnelles ; la réactivation exige une migration avec attribution propriétaire fiable.
 
 ## Lancement
 

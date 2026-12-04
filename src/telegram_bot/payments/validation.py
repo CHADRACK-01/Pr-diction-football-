@@ -24,14 +24,25 @@ def valider_paiement_stars(payment, abonnements, user_id):
     """Valide le payload, la devise, la formule et le montant d'un paiement."""
     try:
         payload = str(payment.invoice_payload or "")
-        if f"_{user_id}" not in payload:
+        # Format historique émis par envoyer_facture : abo_{abo_key}_{user_id}.
+        # Les séparateurs exacts empêchent notamment qu'un suffixe d'ID
+        # différent soit accepté par une recherche de sous-chaîne.
+        parts = payload.split("_")
+        if (
+            len(parts) != 3
+            or parts[0] != "abo"
+            or not parts[1]
+            or not parts[2].isascii()
+            or not parts[2].isdigit()
+        ):
+            raise PaiementInvalide("payload format")
+        abo_key = parts[1]
+        if int(parts[2]) != int(user_id):
             raise PaiementInvalide("payload utilisateur")
 
         if str(payment.currency) != "XTR":
             raise PaiementInvalide("devise")
 
-        parts = payload.split("_")
-        abo_key = parts[1] if len(parts) >= 2 else ""
         abonnement = abonnements.get(abo_key)
         if abonnement is None:
             raise PaiementInvalide("formule")

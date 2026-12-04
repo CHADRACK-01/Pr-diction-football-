@@ -58,3 +58,30 @@ def test_h2h_exclut_les_matchs_a_la_date_cible_et_apres(monkeypatch):
     assert "date < ?" in captured["query"]
     assert captured["params"][-1] == "2025-01-03"
     assert "fthg IS NOT NULL" in captured["query"]
+
+
+def test_h2h_cutoff_horodate_exclut_date_only_du_jour_cible(monkeypatch):
+    from core.predictions import nouveau_prediction
+
+    captured = {}
+    rows = [
+        ("Home", "Away", 9, 0),  # YYYY-MM-DD du jour cible, heure inconnue
+        ("Away", "Home", 0, 1),  # date antérieure conservée
+    ]
+
+    def fetchall(query, params=None, **_kwargs):
+        captured["query"] = query
+        captured["params"] = params
+        cutoff = params[-1]
+        # Représente le filtre SQL « date < ? » sur les dates stockées.
+        return [row for row, day in zip(rows, ("2025-01-03", "2025-01-02"))
+                if day < cutoff]
+
+    monkeypatch.setattr(nouveau_prediction, "db_fetchall", fetchall)
+    h2h = nouveau_prediction._get_h2h(
+        "Home", "Away", "2025-01-03T14:30:00+01:00"
+    )
+
+    assert "date < ?" in captured["query"]
+    assert captured["params"][-1] == "2025-01-03"
+    assert h2h == {"victoires_h": 1, "nuls": 0, "victoires_a": 0, "total": 1}

@@ -270,29 +270,25 @@ def generer_coupons_du_jour(
 def double_sur_du_jour(
     predictions: list[dict[str, Any]],
 ) -> dict[str, Any] | None:
-    """Sélectionne les 2 matchs les plus sûrs pour un "double sûr du jour".
+    """Sélectionne deux favoris et expose un calcul théorique sous indépendance.
 
-    Cote cible : 1.80 - 2.20.
-
-    Args:
-        predictions: Liste de prédictions.
-
-    Returns:
-        Dictionnaire avec les 2 sélections et la cote combinée estimée, ou None.
+    La cote calculée n'est pas une cote de marché/bookmaker. La dépendance
+    entre les sélections n'est pas estimée; l'indépendance est une hypothèse.
     """
     if len(predictions) < 2:
         return None
 
     def confiance(pred: dict) -> float:
-        return max(pred.get("p_h", 0), pred.get("p_d", 0), pred.get("p_a", 0))
+        valeurs = [_probabilite_valide(pred.get(k, 0)) for k in ("p_h", "p_d", "p_a")]
+        return max((p for p in valeurs if p is not None), default=-1.0)
 
-    triees = sorted(predictions, key=confiance, reverse=True)
-    top2 = triees[:2]
-
+    top2 = sorted(predictions, key=confiance, reverse=True)[:2]
     selections = []
     probabilites = []
     for pred in top2:
         issue, proba = issue_et_probabilite(pred)
+        if issue is None or _probabilite_valide(proba) is None or proba <= 0:
+            return None
         selections.append({
             "match": f"{pred.get('home_team', '?')} vs {pred.get('away_team', '?')}",
             "choix": issue,
@@ -301,14 +297,17 @@ def double_sur_du_jour(
         probabilites.append(proba)
 
     p1, p2 = probabilites
-
-    # Cote implicite estimée = 1 / (p1 * p2) approximativement
-    cote_combinee = 1.0 / (p1 * p2) if (p1 * p2) > 0 else 0.0
-
+    probabilite_jointe = p1 * p2
+    cote_equitable = 1.0 / probabilite_jointe
     return {
         "selections": selections,
-        "cote_estimee": round(cote_combinee, 2),
-        "probabilite_combinee": round(p1 * p2 * 100, 1),
+        "cote_estimee": round(cote_equitable, 2),  # alias de compatibilité historique
+        "cote_equitable_theorique": round(cote_equitable, 2),
+        "type_cote": "equitable_theorique_sous_independance",
+        "cote_marche": None,
+        "dependance_estimee": False,
+        "hypothese": "Indépendance supposée; dépendance entre matchs non estimée.",
+        "probabilite_combinee": round(probabilite_jointe * 100, 1),
     }
 
 
@@ -317,62 +316,69 @@ def generer_combine_par_risque(
     cote_cible: float,
     max_selections: int = 5,
 ) -> dict[str, Any] | None:
-    """Construit un combiné selon une cote demandée.
+    """Construit une sélection sur cote équitable théorique sous indépendance.
 
-    Sélectionne des matchs pour atteindre la cote cible sans dépasser
-    un nombre maximum de sélections.
-
-    Args:
-        predictions: Liste de prédictions avec cotes.
-        cote_cible: Cote cible du combiné.
-        max_selections: Nombre maximal de sélections.
-
-    Returns:
-        Dictionnaire avec les sélections et la cote totale, ou None si impossible.
+    ``cote_cible`` est un seuil du calcul théorique, non une cote offerte par
+    un bookmaker. La dépendance entre événements n'est pas estimée.
     """
-    if not predictions or cote_cible <= 1.0:
+    if (not predictions or not isinstance(cote_cible, (int, float))
+            or not math.isfinite(cote_cible) or cote_cible <= 1.0
+            or not isinstance(max_selections, int) or max_selections <= 0):
         return None
 
-    # Trier par confiance décroissante
     def confiance(pred: dict) -> float:
-        return max(pred.get("p_h", 0), pred.get("p_d", 0), pred.get("p_a", 0))
+        valeurs = [_probabilite_valide(pred.get(k, 0)) for k in ("p_h", "p_d", "p_a")]
+        return max((p for p in valeurs if p is not None), default=-1.0)
 
     triees = sorted(predictions, key=confiance, reverse=True)
-
     selections = []
     cote_totale = 1.0
     for pred in triees[:max_selections]:
         issue, proba = issue_et_probabilite(pred)
-        if proba <= 0:
+        if issue is None or _probabilite_valide(proba) is None or proba <= 0:
             continue
-        cote_implicite = 1.0 / proba
-        nouvelle_cote = cote_totale * cote_implicite
-        if nouvelle_cote > cote_cible * 1.1:  # Tolérance 10%
+        cote_equitable = 1.0 / proba
+        nouvelle_cote = cote_totale * cote_equitable
+        if nouvelle_cote > cote_cible * 1.1:
             continue
         selections.append({
             "match": f"{pred.get('home_team', '?')} vs {pred.get('away_team', '?')}",
             "choix": issue,
-            "cote_estimee": round(cote_implicite, 2),
+            "cote_estimee": round(cote_equitable, 2),  # alias historique
+            "cote_equitable_theorique": round(cote_equitable, 2),
             "probabilite": round(proba * 100, 1),
         })
         cote_totale = nouvelle_cote
-        if cote_totale >= cote_cible * 0.9:  # Atteint 90% de la cible
+        if cote_totale >= cote_cible * 0.9:
             break
 
     if not selections or not (cote_cible * 0.9 <= cote_totale <= cote_cible * 1.1):
         return None
 
     log_info(
-        f"Combiné généré : {len(selections)} sélections, cote {round(cote_totale, 2)}",
+        f"Combiné généré : {len(selections)} sélections, cote équitable théorique sous indépendance {round(cote_totale, 2)}",
         "PARIS_BUILDER",
     )
-
     return {
         "selections": selections,
-        "cote_totale": round(cote_totale, 2),
+        "cote_totale": round(cote_totale, 2),  # alias historique
+        "cote_equitable_theorique": round(cote_totale, 2),
+        "type_cote": "equitable_theorique_sous_independance",
+        "cote_marche": None,
+        "dependance_estimee": False,
+        "hypothese": "Le produit suppose l'indépendance; dépendance entre matchs non estimée.",
         "cote_cible": cote_cible,
         "nb_selections": len(selections),
     }
+
+
+def _probabilite_valide(valeur: Any) -> float | None:
+    """Convertit une probabilité finie dans [0, 1], sinon renvoie None."""
+    try:
+        probabilite = float(valeur)
+    except (TypeError, ValueError):
+        return None
+    return probabilite if math.isfinite(probabilite) and 0.0 <= probabilite <= 1.0 else None
 
 
 def assurance_combine(

@@ -10,11 +10,38 @@ Aucune dépendance externe : calcul pur.
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from core.domaine import Bankroll
 from core.exceptions import BankrollInsuffisanteError
 from core.utils.logs import log_info, log_warning
+
+
+def _valider_fini(nom: str, valeur: float) -> None:
+    """Refuse les valeurs non numériques ou non finies avant tout calcul."""
+    try:
+        fini = math.isfinite(valeur)
+    except (TypeError, ValueError, OverflowError):
+        fini = False
+    if not fini:
+        raise ValueError(f"{nom} doit être un nombre fini.")
+
+
+def _valider_bankroll(bankroll: Bankroll) -> None:
+    _valider_fini("montant_total", bankroll.montant_total)
+    _valider_fini("pourcentage_mise", bankroll.pourcentage_mise)
+    if bankroll.montant_total < 0:
+        raise ValueError("montant_total ne peut pas être négatif.")
+    if not (0.0 < bankroll.pourcentage_mise <= 10.0):
+        raise ValueError("pourcentage_mise doit être dans (0, 10].")
+    _valider_fini("plafond_mise", bankroll.plafond_mise())
+
+
+def _valider_resultat(resultat: dict[str, Any]) -> None:
+    for nom, valeur in resultat.items():
+        if isinstance(valeur, (int, float)) and not isinstance(valeur, bool):
+            _valider_fini(nom, valeur)
 
 
 def calculer_mise_kelly(
@@ -23,26 +50,11 @@ def calculer_mise_kelly(
     cote: float,
     fraction_kelly: float = 0.25,
 ) -> dict[str, float]:
-    """Calcule la mise optimale selon Kelly fractionné.
-
-    Formule Kelly : f = (p * b - q) / b
-    où b = cote - 1, p = probabilité de gain, q = 1 - p.
-
-    Kelly fractionné : mise = bankroll * f * fraction_kelly.
-
-    Args:
-        bankroll: État de la bankroll de l'utilisateur.
-        proba: Probabilité estimée de gain (0.0 à 1.0).
-        cote: Cote proposée par le bookmaker (> 1.0).
-        fraction_kelly: Fraction de Kelly à appliquer (0.0 à 1.0, défaut 0.25).
-
-    Returns:
-        Dictionnaire avec kelly_fraction, mise_kelly, mise_recommandee,
-        plafond_bankroll, pourcentage_bankroll, autorisee.
-
-    Raises:
-        ValueError: Si proba hors de [0,1], cote <= 1.0, fraction_kelly hors de [0,1].
-    """
+    """Calcule la mise optimale selon Kelly fractionné, avec entrées finies."""
+    _valider_bankroll(bankroll)
+    _valider_fini("proba", proba)
+    _valider_fini("cote", cote)
+    _valider_fini("fraction_kelly", fraction_kelly)
     if not (0.0 <= proba <= 1.0):
         raise ValueError("La probabilité doit être comprise entre 0 et 1.")
     if cote <= 1.0:
@@ -53,11 +65,9 @@ def calculer_mise_kelly(
     b = cote - 1.0
     p = proba
     q = 1.0 - p
-
     kelly_fraction = (p * b - q) / b if b > 0 else 0.0
-
     if kelly_fraction <= 0:
-        return {
+        resultat = {
             "kelly_fraction": 0.0,
             "mise_kelly": 0.0,
             "mise_recommandee": 0.0,
@@ -65,27 +75,14 @@ def calculer_mise_kelly(
             "pourcentage_bankroll": 0.0,
             "autorisee": False,
         }
+        _valider_resultat(resultat)
+        return resultat
 
     mise_kelly = bankroll.montant_total * kelly_fraction * fraction_kelly
     mise_recommandee = min(mise_kelly, bankroll.plafond_mise())
     autorisee = mise_recommandee > 0
-
     pourcentage = (mise_recommandee / bankroll.montant_total * 100) if bankroll.montant_total > 0 else 0.0
-
-    log_info(
-        "Mise Kelly calculée",
-        "BANKROLL",
-        extra={
-            "user_id": bankroll.user_id,
-            "proba": proba,
-            "cote": cote,
-            "kelly_fraction": round(kelly_fraction, 4),
-            "mise_recommandee": round(mise_recommandee, 2),
-            "autorisee": autorisee,
-        },
-    )
-
-    return {
+    resultat = {
         "kelly_fraction": round(kelly_fraction, 4),
         "mise_kelly": round(mise_kelly, 2),
         "mise_recommandee": round(mise_recommandee, 2),
@@ -93,35 +90,39 @@ def calculer_mise_kelly(
         "pourcentage_bankroll": round(pourcentage, 2),
         "autorisee": autorisee,
     }
+    _valider_resultat(resultat)
+    log_info(
+        "Mise Kelly calculée", "BANKROLL",
+        extra={
+            "user_id": bankroll.user_id, "proba": proba, "cote": cote,
+            "kelly_fraction": round(kelly_fraction, 4),
+            "mise_recommandee": round(mise_recommandee, 2), "autorisee": autorisee,
+        },
+    )
+    return resultat
 
 
 def plan_mise_fixe(
     bankroll: Bankroll,
     pourcentage: float | None = None,
 ) -> dict[str, float]:
-    """Plan de mise fixe : un pourcentage constant de la bankroll par pari.
-
-    Args:
-        bankroll: État de la bankroll.
-        pourcentage: Pourcentage de la bankroll (défaut: 2.0% ou celui de la bankroll).
-
-    Returns:
-        Dictionnaire avec mise, pourcentage_applique, plafond, autorisee.
-    """
+    """Plan de mise fixe : un pourcentage constant de la bankroll par pari."""
+    _valider_bankroll(bankroll)
     pct = pourcentage if pourcentage is not None else bankroll.pourcentage_mise
+    _valider_fini("pourcentage", pct)
     if not (0.0 < pct <= 10.0):
         raise ValueError("Le pourcentage doit être compris entre 0 et 10.")
-
     mise = bankroll.montant_total * pct / 100.0
     plafond = bankroll.plafond_mise()
     mise = min(mise, plafond)
-
-    return {
+    resultat = {
         "mise": round(mise, 2),
         "pourcentage_applique": round(pct, 2),
         "plafond": plafond,
         "autorisee": mise > 0,
     }
+    _valider_resultat(resultat)
+    return resultat
 
 
 def plan_mise_progresif(
@@ -129,49 +130,41 @@ def plan_mise_progresif(
     pertes_consecutives: int,
     type_plan: str = "martingale_douce",
 ) -> dict[str, float]:
-    """Plan de mise progressif (Martingale douce ou Fibonacci).
-
-    ⚠️ Attention : un plan de mise progressif peut pousser à miser davantage
-    après une perte. Des garde-fous (plafond et pause) sont obligatoires.
-
-    Args:
-        bankroll: État de la bankroll.
-        pertes_consecutives: Nombre de pertes consécutives.
-        type_plan: "martingale_douce" ou "fibonacci".
-
-    Returns:
-        Dictionnaire avec mise, multiplicateur, autorisee, avertissement.
-    """
+    """Plan progressif (Martingale douce ou Fibonacci), avec validation."""
+    _valider_bankroll(bankroll)
+    _valider_fini("pertes_consecutives", pertes_consecutives)
+    if isinstance(pertes_consecutives, bool) or not isinstance(pertes_consecutives, int) or pertes_consecutives < 0:
+        raise ValueError("pertes_consecutives doit être un entier positif ou nul.")
     plafond = bankroll.plafond_mise()
     base = bankroll.montant_total * bankroll.pourcentage_mise / 100.0
-
     if type_plan == "fibonacci":
-        # Suite de Fibonacci : 1, 1, 2, 3, 5, 8, 13...
+        if pertes_consecutives > 1500:
+            raise ValueError("Le multiplicateur calculé doit rester fini.")
         a, b = 1, 1
-        for _ in range(max(0, pertes_consecutives)):
+        for _ in range(pertes_consecutives):
             a, b = b, a + b
+            if a > 10**308:
+                raise ValueError("Le multiplicateur calculé doit rester fini.")
         multiplicateur = float(a)
-    else:  # martingale_douce
-        # Multiplicateur 1.5x après chaque perte, plafonné à 3x
-        multiplicateur = min(1.5 ** pertes_consecutives, 3.0)
-
-    mise = base * multiplicateur
-    mise = min(mise, plafond)
-
+    else:
+        # Dès trois pertes, la martingale est au plafond : évite les puissances extrêmes.
+        multiplicateur = 3.0 if pertes_consecutives >= 3 else 1.5 ** pertes_consecutives
+    mise = min(base * multiplicateur, plafond)
     avertissement = None
     if pertes_consecutives >= 3:
         avertissement = (
             "Plan de mise progressif après 3 pertes consécutives : "
             "risque accru. Pensez à faire une pause."
         )
-
-    return {
+    resultat = {
         "mise": round(mise, 2),
         "multiplicateur": round(multiplicateur, 2),
         "plafond": plafond,
         "autorisee": mise > 0,
         "avertissement": avertissement,
     }
+    _valider_resultat(resultat)
+    return resultat
 
 
 def get_bankroll(user_id: int) -> dict[str, Any] | None:

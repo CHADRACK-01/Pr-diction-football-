@@ -14,7 +14,7 @@ from datetime import datetime
 
 from users.database import db_execute, db_fetchone, db_fetchone_strict
 from users.account_base import est_premium
-from core.utils.logs import log_info, log_error, log_warning
+from core.utils.logs import log_error, log_warning
 
 
 def _date_kinshasa_str():
@@ -136,13 +136,16 @@ def get_limite_jour(user_id):
     try:
         if est_premium(user_id):
             return LIMITE_PREMIUM_JOUR
+        # Verify user lookup succeeded: no row is a genuine non-premium, DB fault fails closed.
+        db_fetchone_strict("SELECT 1 FROM utilisateurs WHERE user_id = ?", params=[user_id], db_context={"table": "utilisateurs", "operation": "limit_status"})
     except Exception as e:
         log_warning(
-            message="Impossible de vérifier le statut premium, fallback FREE",
+            message="Impossible de vérifier le statut ou l'existence de l'utilisateur; accès refusé",
             module="ACCOUNTS",
             user_context={"user_id": user_id},
             exception=e,
         )
+        return 0
 
     # Récupération du paramètre dynamique
     from users.admin import get_parametre

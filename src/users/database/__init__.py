@@ -13,6 +13,7 @@ from users.database.queries import (
     db_fetchall,
     db_fetchone,
     db_fetchone_dict,
+    db_fetchone_dict_strict,
     db_fetchone_strict,
 )
 
@@ -23,6 +24,7 @@ __all__ = [
     "db_fetchall",
     "db_fetchone",
     "db_fetchone_dict",
+    "db_fetchone_dict_strict",
     "db_fetchone_strict",
     "get_connection",
     "get_detail_tables",

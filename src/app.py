@@ -20,6 +20,7 @@ import telebot
 import requests
 from datetime import datetime, timezone, timedelta
 from flask import Flask, request
+from werkzeug.exceptions import HTTPException
 
 # =========================================================
 # CAPTURE GLOBALE
@@ -98,6 +99,8 @@ def _initialiser_bdd_si_necessaire():
 # =========================================================
 @app.errorhandler(Exception)
 def gerer_erreur_globale(e):
+    if isinstance(e, HTTPException):
+        return e
     log_error(
         message=f"Erreur Flask non gérée : {e}",
         module="FLASK",
@@ -432,9 +435,9 @@ def _scheduler_notifications():
             # la tranche n'est jamais manquée ni traitée deux fois.
             creneau = f"{date_du_jour}-{now.hour:02d}-{now.minute // 5}"
             if creneau != _derniere_alerte_live:
-                _derniere_alerte_live = creneau
                 try:
                     alertes = verifier_buts_live(bot)
+                    _derniere_alerte_live = creneau
                     if alertes > 0:
                         log_info(f"Alertes live : {alertes} alerte(s) envoyée(s)", "SCHEDULER")
                 except Exception as e:
@@ -444,7 +447,6 @@ def _scheduler_notifications():
             # Alerte admin après 2 échecs consécutifs, puis rétablissement signalé.
             creneau_api = f"api-{date_du_jour}-{now.hour:02d}-{now.minute // 15}"
             if creneau_api != _derniere_verif_apis:
-                _derniere_verif_apis = creneau_api
                 try:
                     from core.administration.alerte_apis import verifier_et_alerter
 
@@ -453,13 +455,13 @@ def _scheduler_notifications():
                             bot.send_message(ADMIN_ID, "⚠️ <b>Santé des APIs</b>\n" + texte, parse_mode="HTML")
 
                     verifier_et_alerter(_alerter_admin)
+                    _derniere_verif_apis = creneau_api
                 except Exception as e:
                     log_error(message="Erreur contrôle APIs", module="SCHEDULER", exception=e)
 
             # Consommation des API (fonctionnalité 135) : contrôle une fois par heure.
             creneau_quota = f"quota-{date_du_jour}-{now.hour:02d}"
             if creneau_quota != _derniere_verif_quota:
-                _derniere_verif_quota = creneau_quota
                 try:
                     from core.administration.controle_quota import controler_et_alerter
 
@@ -468,13 +470,13 @@ def _scheduler_notifications():
                             bot.send_message(ADMIN_ID, "📊 <b>Quota API</b>\n" + texte, parse_mode="HTML")
 
                     controler_et_alerter(_alerter_quota)
+                    _derniere_verif_quota = creneau_quota
                 except Exception as e:
                     log_error(message="Erreur contrôle quota", module="SCHEDULER", exception=e)
 
             # Pic d'erreurs (fonctionnalité 134) : contrôle toutes les 5 min.
             creneau_pic = f"pic-{date_du_jour}-{now.hour:02d}-{now.minute // 5}"
             if creneau_pic != _derniere_verif_pic:
-                _derniere_verif_pic = creneau_pic
                 try:
                     from core.administration.pic_erreurs import controler_et_alerter as _controler_pic
 
@@ -483,6 +485,7 @@ def _scheduler_notifications():
                             bot.send_message(ADMIN_ID, texte)
 
                     _controler_pic(_alerter_pic)
+                    _derniere_verif_pic = creneau_pic
                 except Exception as e:
                     log_error(message="Erreur contrôle pic d'erreurs", module="SCHEDULER", exception=e)
 
@@ -492,7 +495,49 @@ def _scheduler_notifications():
             time.sleep(60)
 
 
-from core.administration.alertes_live import verifier_buts_live
+from core.administration.alertes_live import verifier_buts_live as _verifier_buts_live
+
+
+def _verifier_buts_live_avec_baseline(bot_instance):
+    """Ignore les scores déjà acquis lors du premier relevé d'un match live."""
+    from core.administration import alertes_live
+
+    fournisseur = alertes_live.creer_adaptateur_sportif()
+    resultat = fournisseur.get_matchs_live()
+    if not resultat.succes:
+        return 0
+    conn = alertes_live.get_connection()
+    try:
+        alertes_live._initialiser_stockage(conn)
+        for match in resultat.donnees or []:
+            fixture = match.get("fixture", {})
+            if fixture.get("status", {}).get("short", "") not in {
+                "1H", "HT", "2H", "ET", "BT", "P", "LIVE", "INT", "SUSP"
+            }:
+                continue
+            match_id = fixture.get("id")
+            if match_id is None:
+                continue
+            row = conn.execute(
+                "SELECT 1 FROM alertes_live_scores WHERE match_id = ?", (str(match_id),)
+            ).fetchone()
+            if row is not None:
+                continue
+            goals = match.get("goals", {})
+            score_home = int(goals.get("home") or 0)
+            score_away = int(goals.get("away") or 0)
+            alertes_live._enregistrer_score(
+                conn, str(match_id), score_home + score_away, score_home, score_away
+            )
+        class FournisseurResultat:
+            def get_matchs_live(self):
+                return resultat
+        return _verifier_buts_live(bot_instance, FournisseurResultat())
+    finally:
+        conn.close()
+
+
+verifier_buts_live = _verifier_buts_live_avec_baseline
 
 _derniere_alerte_live = None
 _derniere_verif_apis = None

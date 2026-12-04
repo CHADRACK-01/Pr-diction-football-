@@ -2,15 +2,28 @@
 
 import hmac
 import os
-import threading
+from concurrent.futures import ThreadPoolExecutor
+from threading import BoundedSemaphore
 
 import telebot
 from flask import request
+from werkzeug.exceptions import RequestEntityTooLarge
 
 from core.utils.logs import log_error, log_warning
 
 
+# Ne jamais créer un thread par requête : le sémaphore ne laisse entrer que
+# quatre traitements simultanés et chaque traitement attend son résultat.
+_WEBHOOK_WORKERS = 4
+_WEBHOOK_BODY_LIMIT = 1024 * 1024
+_webhook_executor = ThreadPoolExecutor(max_workers=_WEBHOOK_WORKERS, thread_name_prefix="telegram-webhook")
+_webhook_slots = BoundedSemaphore(_WEBHOOK_WORKERS)
+
+
 def register_public_routes(app, *, bot, initialiser_bdd_si_necessaire):
+    # Flask refuse un Content-Length supérieur avant de lire/cacher le corps.
+    app.config["MAX_CONTENT_LENGTH"] = _WEBHOOK_BODY_LIMIT
+
     @app.route("/webhook", methods=["POST"])
     def webhook():
         secret_attendu = os.environ.get("TELEGRAM_WEBHOOK_SECRET", "")
@@ -23,6 +36,11 @@ def register_public_routes(app, *, bot, initialiser_bdd_si_necessaire):
             )
             return "Forbidden", 403
 
+        # Surcharge explicitement renvoyée en 413. L'accès au corps n'a pas
+        # encore eu lieu ; MAX_CONTENT_LENGTH est appliqué par Werkzeug.
+        if request.content_length is not None and request.content_length > _WEBHOOK_BODY_LIMIT:
+            return "Request entity too large", 413
+
         try:
             initialiser_bdd_si_necessaire()
         except Exception as exc:
@@ -30,23 +48,30 @@ def register_public_routes(app, *, bot, initialiser_bdd_si_necessaire):
             return "Service unavailable", 503
 
         try:
-            update = telebot.types.Update.de_json(request.get_data().decode("UTF-8"))
-            if not update:
-                return "OK", 200
-
-            def traiter_update():
-                try:
-                    bot.process_new_updates([update])
-                except Exception as exc:
-                    log_error(
-                        message="Erreur update Telegram",
-                        module="FLASK",
-                        exception=exc,
-                    )
-
-            threading.Thread(target=traiter_update, daemon=True).start()
+            payload = request.get_data(cache=False, as_text=True)
+            update = telebot.types.Update.de_json(payload)
+            if update is None:
+                return "Invalid Telegram update", 400
+        except RequestEntityTooLarge:
+            return "Request entity too large", 413
         except Exception as exc:
             log_error("Erreur de parsing du webhook Telegram", "FLASK", exception=exc)
+            return "Invalid Telegram update", 400
+
+        if not _webhook_slots.acquire(blocking=False):
+            return "Webhook capacity temporarily unavailable", 503
+        try:
+            future = _webhook_executor.submit(bot.process_new_updates, [update])
+            try:
+                future.result()
+            except Exception as exc:
+                log_error(message="Erreur update Telegram", module="FLASK", exception=exc)
+                return "Webhook processing failed", 503
+        except Exception as exc:
+            log_error("Impossible de démarrer le traitement du webhook", "FLASK", exception=exc)
+            return "Webhook processing unavailable", 503
+        finally:
+            _webhook_slots.release()
         return "OK", 200
 
     @app.route("/")

@@ -3,9 +3,9 @@
 Adaptateurs de paiement Mobile Money (Airtel, M-Pesa, Orange Money).
 
 Configuration requise :
-  - AIRTEL_API_KEY, AIRTEL_API_URL
-  - MPESA_API_KEY, MPESA_API_URL
-  - ORANGE_API_KEY, ORANGE_API_URL
+  - AIRTEL_API_KEY, AIRTEL_API_URL, AIRTEL_API_ALLOWED_HOSTS
+  - MPESA_API_KEY, MPESA_API_URL, MPESA_API_ALLOWED_HOSTS
+  - ORANGE_API_KEY, ORANGE_API_URL, ORANGE_API_ALLOWED_HOSTS
 
 Aucun paiement n'est simulé comme réussi si le fournisseur n'est pas configuré.
 """
@@ -13,13 +13,34 @@ Aucun paiement n'est simulé comme réussi si le fournisseur n'est pas configur�
 from __future__ import annotations
 
 import os
-from typing import Any
+from urllib.parse import urlsplit
 
 import requests
 
 from core.adaptateurs.base import FournisseurPaiement, ResultatAdaptateur, _resultat
 
 TIMEOUT_SEC = 10
+
+
+class ConfigurationPaiementInvalide(ValueError):
+    """Configuration fournisseur dangereuse ou incohérente."""
+
+
+def _url_fournisseur_securisee(url: str, allowed_hosts: str) -> str:
+    """Valide l'URL avant tout envoi du Bearer; allowlist exacte, sans wildcard."""
+    try:
+        parsed = urlsplit(url.strip())
+        hostname = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        raise ConfigurationPaiementInvalide("URL fournisseur invalide") from None
+    allowed = {h.strip().lower().rstrip(".") for h in allowed_hosts.split(",") if h.strip()}
+    host = (hostname or "").lower().rstrip(".")
+    if (parsed.scheme.lower() != "https" or not host or parsed.username is not None
+            or parsed.password is not None or parsed.query or parsed.fragment
+            or port not in (None, 443) or host not in allowed):
+        raise ConfigurationPaiementInvalide("URL fournisseur non autorisée")
+    return url.strip().rstrip("/")
 
 
 class AdaptateurPaiementMobileMoney(FournisseurPaiement):
@@ -34,14 +55,17 @@ class AdaptateurPaiementMobileMoney(FournisseurPaiement):
             "airtel": {
                 "cle": os.environ.get("AIRTEL_API_KEY", ""),
                 "url": os.environ.get("AIRTEL_API_URL", ""),
+                "hotes_autorises": os.environ.get("AIRTEL_API_ALLOWED_HOSTS", ""),
             },
             "m-pesa": {
                 "cle": os.environ.get("MPESA_API_KEY", ""),
                 "url": os.environ.get("MPESA_API_URL", ""),
+                "hotes_autorises": os.environ.get("MPESA_API_ALLOWED_HOSTS", ""),
             },
             "orange": {
                 "cle": os.environ.get("ORANGE_API_KEY", ""),
                 "url": os.environ.get("ORANGE_API_URL", ""),
+                "hotes_autorises": os.environ.get("ORANGE_API_ALLOWED_HOSTS", ""),
             },
         }
 
@@ -50,6 +74,9 @@ class AdaptateurPaiementMobileMoney(FournisseurPaiement):
         if not cfg or not cfg["cle"] or not cfg["url"]:
             return None
         return cfg
+
+    def _url_validee(self, cfg: dict[str, str]) -> str:
+        return _url_fournisseur_securisee(cfg["url"], cfg["hotes_autorises"])
 
     def verifier_reference(
         self,
@@ -63,11 +90,16 @@ class AdaptateurPaiementMobileMoney(FournisseurPaiement):
         if not cfg:
             return _resultat(False, None, f"Opérateur {operateur} non configuré (clé/URL manquante)")
         try:
+            base_url = self._url_validee(cfg)
+        except ConfigurationPaiementInvalide:
+            return _resultat(False, None, f"Configuration URL invalide pour {operateur}; contacter l'administrateur")
+        try:
             resp = requests.post(
-                f"{cfg['url']}/verify",
+                f"{base_url}/verify",
                 json={"montant": montant, "reference": reference, "numero": numero_expediteur},
                 headers={"Authorization": f"Bearer {cfg['cle']}"},
                 timeout=TIMEOUT_SEC,
+                allow_redirects=False,
             )
             if resp.status_code != 200:
                 return _resultat(False, None, f"Erreur HTTP {resp.status_code} lors de la vérification")
@@ -90,11 +122,16 @@ class AdaptateurPaiementMobileMoney(FournisseurPaiement):
         if not cfg:
             return _resultat(False, None, f"Opérateur {operateur} non configuré (clé/URL manquante)")
         try:
+            base_url = self._url_validee(cfg)
+        except ConfigurationPaiementInvalide:
+            return _resultat(False, None, f"Configuration URL invalide pour {operateur}; contacter l'administrateur")
+        try:
             resp = requests.post(
-                f"{cfg['url']}/payment",
+                f"{base_url}/payment",
                 json={"montant": montant, "numero": numero_client},
                 headers={"Authorization": f"Bearer {cfg['cle']}"},
                 timeout=TIMEOUT_SEC,
+                allow_redirects=False,
             )
             if resp.status_code != 200:
                 return _resultat(False, None, f"Erreur HTTP {resp.status_code} lors du paiement")

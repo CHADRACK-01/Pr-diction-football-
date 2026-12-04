@@ -1,4 +1,5 @@
 from users.database import get_connection
+from users.database.exceptions import DatabaseError
 from core.utils.logs import log_error, log_warning
 
 
@@ -15,12 +16,12 @@ def activer_notifications(user_id):
     conn = None
     try:
         conn = get_connection()
-        conn.execute(
+        cur = conn.execute(
             "UPDATE utilisateurs SET notifications_actives = 1 WHERE user_id = ?",
             (user_id,),
         )
         conn.commit()
-        return True
+        return cur.rowcount > 0
     except Exception as exc:
         log_error(f"Impossible d'activer les notifications de {user_id}", "ACCOUNTS", exception=exc)
         return False
@@ -33,12 +34,12 @@ def desactiver_notifications(user_id):
     conn = None
     try:
         conn = get_connection()
-        conn.execute(
+        cur = conn.execute(
             "UPDATE utilisateurs SET notifications_actives = 0 WHERE user_id = ?",
             (user_id,),
         )
         conn.commit()
-        return True
+        return cur.rowcount > 0
     except Exception as exc:
         log_error(f"Impossible de désactiver les notifications de {user_id}", "ACCOUNTS", exception=exc)
         return False
@@ -57,7 +58,7 @@ def get_utilisateurs_notifies():
         return [row[0] for row in rows]
     except Exception as exc:
         log_error("Impossible de récupérer les utilisateurs notifiés", "ACCOUNTS", exception=exc)
-        return []
+        raise DatabaseError("Impossible de récupérer les utilisateurs notifiés") from exc
     finally:
         _fermer(conn)
 
@@ -71,6 +72,6 @@ def get_tous_utilisateurs():
         return [row[0] for row in rows]
     except Exception as exc:
         log_error("Impossible de récupérer tous les utilisateurs", "ACCOUNTS", exception=exc)
-        return []
+        raise DatabaseError("Impossible de récupérer tous les utilisateurs") from exc
     finally:
         _fermer(conn)

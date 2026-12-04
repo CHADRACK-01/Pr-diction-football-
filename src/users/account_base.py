@@ -12,7 +12,7 @@ from users.database import (
     db_execute,
     db_fetchall,
     db_fetchone,
-    db_fetchone_dict,
+    db_fetchone_dict_strict,
     db_fetchone_strict,
     DatabaseError,
 )
@@ -69,7 +69,7 @@ def utilisateur_existe(user_id):
             extra={"user_id": user_id},
         )
         return False
-    row = db_fetchone(
+    row = db_fetchone_strict(
         "SELECT 1 FROM utilisateurs WHERE user_id = ?",
         params=[user_id],
         db_context={"table": "utilisateurs", "operation": "exists"},
@@ -86,7 +86,7 @@ def get_user_info(user_id):
             extra={"user_id": user_id},
         )
         return None
-    return db_fetchone_dict(
+    return db_fetchone_dict_strict(
         "SELECT * FROM utilisateurs WHERE user_id = ?",
         params=[user_id],
         db_context={"table": "utilisateurs", "operation": "read"},
@@ -313,7 +313,14 @@ def set_premium(user_id, date_expiration):
 
 def est_premium(user_id):
     """Vérifie si un utilisateur est Premium (parsing robuste)."""
-    status, expiration = get_user_status(user_id)
+    try:
+        row = db_fetchone_strict(
+            "SELECT status, date_expiration FROM utilisateurs WHERE user_id = ?",
+            params=[user_id], db_context={"table": "utilisateurs", "operation": "premium_check"},
+        )
+    except DatabaseError:
+        return False
+    status, expiration = (row[0] or "free", row[1]) if row else ("free", None)
     if status != "premium" or not expiration:
         return False
 
