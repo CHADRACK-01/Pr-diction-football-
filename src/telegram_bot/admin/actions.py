@@ -4,23 +4,19 @@ Actions admin (inline + bas).
 """
 
 import telebot
-from datetime import datetime, timedelta
 
 from users import (
     get_stats_globales, get_liste_utilisateurs, get_tous_admins,
-    log_admin, get_logs_admin, get_parametre, set_parametre,
-    get_tous_parametres, set_premium, get_tous_utilisateurs,
+    log_admin, get_logs_admin, set_parametre,
+    get_tous_parametres, get_tous_utilisateurs,
     get_demandes_en_attente, get_codes_disponibles, generer_lot_codes,
-    compter_codes_disponibles, get_taille_base, get_detail_tables,
+    get_taille_base, get_detail_tables,
     nettoyer_logs_anciens, nettoyer_paiements_anciens,
     ajouter_jours_premium, get_liste_bannis, utilisateur_existe,
     get_user_info,
 )
 from core.administration.broadcast_manager import lancer_broadcast_async
 from core.utils.logs import log_info, log_error, log_warning
-from telegram_bot.admin.menus import (
-    menu_premium, menu_codes, menu_bdd, menu_parametres,
-)
 
 ADMIN_SESSIONS = {}
 
@@ -233,17 +229,10 @@ def executer_action(bot, call, data, user_id):
             bot.register_next_step_handler(msg, _verifier_admin_session(bot, _traiter_broadcast))
 
         elif data == "admin_features":
-            from core.administration.feature_flags import lister_features
-            features = lister_features()
-            texte = "⚙️ **GESTION DES FONCTIONNALITÉS**\n\n"
-            if not features:
-                texte += "Aucune fonctionnalité enregistrée."
-            else:
-                for fid, actif in features.items():
-                    statut = "✅ ACTIF" if actif else "❌ INACTIF"
-                    texte += f"• {fid} : {statut}\n"
-            texte += "\nCommandes :\n`/activer <id>`\n`/desactiver <id>`"
-            bot.send_message(call.message.chat.id, texte, parse_mode="Markdown")
+            from telegram_bot.admin.features import afficher_gestionnaire_features
+            afficher_gestionnaire_features(
+                bot, call.message.chat.id, call.message.message_id
+            )
 
         else:
             log_warning(message=f"Action inline inconnue : {data}", module="ADMIN", user_context=ctx)
@@ -634,23 +623,19 @@ def _traiter_broadcast(bot, message, sessions):
 def cmd_features(bot, message):
     from users import est_administrateur
     if not est_administrateur(message.from_user.id):
+        bot.reply_to(message, "⛔ Accès administrateur requis.")
         return
-    from core.administration.feature_flags import lister_catalogue
-    catalogue = lister_catalogue()
-    texte = "⚙️ **GESTION DES FONCTIONNALITÉS**\n\n"
-    if not catalogue:
-        texte += "Aucune fonctionnalité enregistrée."
-    else:
-        for fid, infos in catalogue.items():
-            statut = "✅ ACTIF" if infos.get("actif") else "❌ INACTIF"
-            libelle = infos.get("libelle") or fid
-            categorie = infos.get("categorie")
-            if categorie:
-                texte += f"• {libelle} ({categorie}) : {statut}\n"
-            else:
-                texte += f"• {libelle} : {statut}\n"
-    texte += "\nPour activer : `/activer 413`\nPour désactiver : `/desactiver 413`"
-    bot.send_message(message.chat.id, texte, parse_mode="Markdown")
+    from telegram_bot.admin.features import afficher_gestionnaire_features
+    try:
+        afficher_gestionnaire_features(bot, message.chat.id)
+    except Exception as e:
+        log_error(
+            "Impossible d'afficher le gestionnaire des fonctionnalités",
+            "FEATURE_FLAGS",
+            user_context={"user_id": message.from_user.id},
+            exception=e,
+        )
+        bot.reply_to(message, "❌ Catalogue indisponible. Réessaie plus tard.")
 
 
 def cmd_activer(bot, message):
@@ -658,10 +643,15 @@ def cmd_activer(bot, message):
     if not est_administrateur(message.from_user.id):
         return
     try:
-        fid = message.text.split()[1]
+        args = (message.text or "").split()
+        if len(args) != 2:
+            raise ValueError("format")
+        fid = args[1]
         from core.administration.feature_flags import activer_feature
-        activer_feature(fid)
-        bot.reply_to(message, f"✅ Fonctionnalité {fid} ACTIVÉE.")
+        if not activer_feature(fid, auteur_id=message.from_user.id):
+            bot.reply_to(message, "❌ Fonctionnalité inconnue ou modification non enregistrée.")
+            return
+        bot.reply_to(message, f"✅ Flag de la fonctionnalité {fid} activé.")
     except Exception:
         bot.reply_to(message, "Format: /activer <id>")
 
@@ -671,10 +661,15 @@ def cmd_desactiver(bot, message):
     if not est_administrateur(message.from_user.id):
         return
     try:
-        fid = message.text.split()[1]
+        args = (message.text or "").split()
+        if len(args) != 2:
+            raise ValueError("format")
+        fid = args[1]
         from core.administration.feature_flags import desactiver_feature
-        desactiver_feature(fid)
-        bot.reply_to(message, f"❌ Fonctionnalité {fid} DÉSACTIVÉE.")
+        if not desactiver_feature(fid, auteur_id=message.from_user.id):
+            bot.reply_to(message, "❌ Fonctionnalité inconnue ou modification non enregistrée.")
+            return
+        bot.reply_to(message, f"⏸ Flag de la fonctionnalité {fid} désactivé.")
     except Exception:
         bot.reply_to(message, "Format: /desactiver <id>")
 

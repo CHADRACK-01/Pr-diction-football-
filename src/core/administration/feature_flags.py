@@ -1,43 +1,47 @@
-# core/administration/feature_flags.py
-"""
-Gestion des interrupteurs de fonctionnalités (feature flags).
+"""Gestion persistante des interrupteurs de fonctionnalités.
 
-Permet d'activer/désactiver une fonctionnalité à chaud via la table
-``fonctionnalites_actives`` de la base Turso, avec journalisation de chaque
-bascule dans ``historique_features``.
-
-Toutes les fonctions sont idempotentes et ne lèvent jamais d'exception
-métier non attrapée : une erreur de base est journalisée et la fonction
-retourne une valeur par défaut sûre.
+Les flags sont des surcharges administratives distinctes du statut
+ d'implémentation : activer un flag ne crée pas le code d'une fonctionnalité.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from core.utils.logs import log_error
+from core.catalog.catalogue_fonctionnalites import obtenir_catalogue
+from core.utils.logs import log_error, log_warning
 from users.database import db_execute, db_fetchone, db_fetchall
 
 
+def _feature_connue(feature_id: str | int) -> tuple[str, dict[str, Any]] | None:
+    identifiant = str(feature_id).strip()
+    if not identifiant:
+        return None
+    try:
+        catalogue = obtenir_catalogue()
+    except Exception as exc:
+        log_error(
+            message="Impossible de charger le catalogue des fonctionnalités",
+            module="FEATURE_FLAGS",
+            exception=exc,
+        )
+        return None
+    item = catalogue.get(identifiant)
+    return (identifiant, item) if item else None
+
+
 def est_active(feature_id: str | int) -> bool:
-    """Vérifie si une fonctionnalité est active (par défaut : False).
-
-    Args:
-        feature_id: Identifiant de la fonctionnalité (str ou int).
-
-    Returns:
-        True si la fonctionnalité est active, False sinon ou en cas d'erreur.
-    """
+    """Retourne l'état du flag explicite (par défaut : False, échec fermé)."""
     try:
         row = db_fetchone(
             "SELECT actif FROM fonctionnalites_actives WHERE feature_id = ?",
             params=[str(feature_id)],
         )
-    except Exception as e:
+    except Exception as exc:
         log_error(
             message=f"Impossible de vérifier le feature flag '{feature_id}'",
             module="FEATURE_FLAGS",
-            exception=e,
+            exception=exc,
         )
         return False
     return bool(row[0]) if row else False
@@ -49,13 +53,9 @@ def _enregistrer_feature(
     libelle: str | None = None,
     categorie: str | None = None,
     proprietaire: str | None = None,
-) -> None:
-    """Insère ou met à jour une fonctionnalité sans écraser ses métadonnées existantes.
-
-    Les métadonnées (libelle, categorie, proprietaire) ne sont écrites que si
-    la ligne n'existe pas encore ou si la valeur passée n'est pas None.
-    """
-    db_execute(
+) -> bool:
+    """Insère ou met à jour un flag; retourne False si l'écriture échoue."""
+    resultat = db_execute(
         "INSERT INTO fonctionnalites_actives "
         "(feature_id, actif, libelle, categorie, proprietaire, date_creation) "
         "VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP) "
@@ -66,28 +66,64 @@ def _enregistrer_feature(
         "proprietaire = COALESCE(excluded.proprietaire, fonctionnalites_actives.proprietaire)",
         params=[str(feature_id), 1 if actif else 0, libelle, categorie, proprietaire],
     )
+    return resultat is not None
 
 
-def journaliser_bascule(feature_id: str | int, actif: bool, auteur_id: int | None = None) -> None:
-    """Historise une bascule (non bloquant : la bascule reste effective en cas d'échec).
-
-    Args:
-        feature_id: Identifiant de la fonctionnalité.
-        actif: Nouvel état (True = activé).
-        auteur_id: ID de l'utilisateur ayant déclenché la bascule, si connu.
-    """
+def journaliser_bascule(
+    feature_id: str | int,
+    actif: bool,
+    auteur_id: int | None = None,
+) -> bool:
+    """Historise la bascule et son auteur dans la table d'audit dédiée."""
     try:
-        db_execute(
+        resultat = db_execute(
             "INSERT INTO historique_features (feature_id, actif, auteur_id, date_bascule) "
             "VALUES (?, ?, ?, CURRENT_TIMESTAMP)",
             params=[str(feature_id), 1 if actif else 0, auteur_id],
         )
-    except Exception as e:
+    except Exception as exc:
         log_error(
             message=f"Impossible d'historiser la bascule de la fonctionnalité '{feature_id}'",
             module="FEATURE_FLAGS",
-            exception=e,
+            exception=exc,
         )
+        return False
+    if resultat is None:
+        log_error(
+            message=f"Impossible d'historiser la bascule de la fonctionnalité '{feature_id}'",
+            module="FEATURE_FLAGS",
+        )
+        return False
+    return True
+
+
+def _basculer_feature(
+    feature_id: str | int,
+    actif: bool,
+    auteur_id: int | None = None,
+    proprietaire: str | None = None,
+) -> bool:
+    feature = _feature_connue(feature_id)
+    if feature is None:
+        log_warning(
+            message="Bascule refusée : identifiant de fonctionnalité inconnu",
+            module="FEATURE_FLAGS",
+            extra={"feature_id": str(feature_id)},
+        )
+        return False
+
+    identifiant, metadonnees = feature
+    if not _enregistrer_feature(
+        identifiant,
+        actif,
+        libelle=metadonnees.get("nom"),
+        categorie=metadonnees.get("groupe"),
+        proprietaire=proprietaire,
+    ):
+        return False
+
+    journaliser_bascule(identifiant, actif, auteur_id)
+    return True
 
 
 def activer_feature(
@@ -96,12 +132,27 @@ def activer_feature(
     categorie: str | None = None,
     proprietaire: str | None = None,
     auteur_id: int | None = None,
-) -> None:
-    """Active une fonctionnalité (métadonnées optionnelles)."""
-    _enregistrer_feature(
-        feature_id, True, libelle=libelle, categorie=categorie, proprietaire=proprietaire
+) -> bool:
+    """Active le flag d'une entrée connue du catalogue et l'audite."""
+    feature = _feature_connue(feature_id)
+    if feature is None:
+        log_warning(
+            message="Activation refusée : identifiant de fonctionnalité inconnu",
+            module="FEATURE_FLAGS",
+            extra={"feature_id": str(feature_id)},
+        )
+        return False
+    identifiant, metadonnees = feature
+    resultat = _enregistrer_feature(
+        identifiant,
+        True,
+        libelle=libelle or metadonnees.get("nom"),
+        categorie=categorie or metadonnees.get("groupe"),
+        proprietaire=proprietaire,
     )
-    journaliser_bascule(feature_id, True, auteur_id)
+    if resultat:
+        journaliser_bascule(identifiant, True, auteur_id)
+    return resultat
 
 
 def desactiver_feature(
@@ -110,64 +161,124 @@ def desactiver_feature(
     categorie: str | None = None,
     proprietaire: str | None = None,
     auteur_id: int | None = None,
-) -> None:
-    """Désactive une fonctionnalité (métadonnées optionnelles)."""
-    _enregistrer_feature(
-        feature_id, False, libelle=libelle, categorie=categorie, proprietaire=proprietaire
+) -> bool:
+    """Désactive le flag d'une entrée connue du catalogue et l'audite."""
+    feature = _feature_connue(feature_id)
+    if feature is None:
+        log_warning(
+            message="Désactivation refusée : identifiant de fonctionnalité inconnu",
+            module="FEATURE_FLAGS",
+            extra={"feature_id": str(feature_id)},
+        )
+        return False
+    identifiant, metadonnees = feature
+    resultat = _enregistrer_feature(
+        identifiant,
+        False,
+        libelle=libelle or metadonnees.get("nom"),
+        categorie=categorie or metadonnees.get("groupe"),
+        proprietaire=proprietaire,
     )
-    journaliser_bascule(feature_id, False, auteur_id)
+    if resultat:
+        journaliser_bascule(identifiant, False, auteur_id)
+    return resultat
 
 
 def lister_features() -> dict[str, bool]:
-    """Retourne la liste de toutes les fonctionnalités et leur état.
-
-    Returns:
-        Dictionnaire {feature_id: actif_bool}. Vide en cas d'erreur.
-    """
+    """Retourne les flags explicitement enregistrés (vide en cas d'erreur)."""
     try:
         rows = db_fetchall("SELECT feature_id, actif FROM fonctionnalites_actives")
-    except Exception as e:
+    except Exception as exc:
         log_error(
             message="Impossible de lister les feature flags",
             module="FEATURE_FLAGS",
-            exception=e,
+            exception=exc,
         )
         return {}
-    return {row[0]: bool(row[1]) for row in rows}
+    return {str(row[0]): bool(row[1]) for row in rows}
 
 
 def lister_catalogue() -> dict[str, dict[str, Any]]:
-    """Retourne le catalogue des fonctionnalités avec leurs métadonnées.
-
-    Returns:
-        Dictionnaire {feature_id: {feature_id, actif, libelle, categorie,
-        priorite, proprietaire, date_creation, date_expiration}}.
-        Vide en cas d'erreur.
-    """
+    """Retourne les lignes de flags persistées, pour compatibilité historique."""
     try:
         rows = db_fetchall(
             "SELECT feature_id, actif, libelle, categorie, priorite, proprietaire, "
             "date_creation, date_expiration FROM fonctionnalites_actives"
         )
-    except Exception as e:
+    except Exception as exc:
         log_error(
             message="Impossible de lister le catalogue des fonctionnalités",
             module="FEATURE_FLAGS",
-            exception=e,
+            exception=exc,
         )
         return {}
 
-    catalogue: dict[str, dict[str, Any]] = {}
-    for row in rows:
-        feature_id = row[0]
-        catalogue[feature_id] = {
-            "feature_id": feature_id,
+    return {
+        str(row[0]): {
+            "feature_id": str(row[0]),
             "actif": bool(row[1]),
-            "libelle": row[2] or str(feature_id),
+            "libelle": row[2] or str(row[0]),
             "categorie": row[3],
             "priorite": row[4],
             "proprietaire": row[5],
             "date_creation": row[6],
             "date_expiration": row[7],
         }
-    return catalogue
+        for row in rows
+    }
+
+
+def lister_catalogue_complet() -> dict[str, dict[str, Any]]:
+    """Fusionne toutes les entrées catalogue et les flags persistants.
+
+    Les entrées nouvelles du catalogue apparaissent automatiquement sans
+    pré-création de ligne DB. Une erreur DB remonte à l'appelant pour éviter
+    d'afficher un faux état comme s'il était fiable.
+    """
+    catalogue = obtenir_catalogue()
+    try:
+        from core.feature_registry import obtenir_statut_global
+
+        details_implementation = obtenir_statut_global()
+    except Exception as exc:
+        log_error(
+            message="Impossible de charger les détails d'implémentation des fonctionnalités",
+            module="FEATURE_FLAGS",
+            exception=exc,
+        )
+        details_implementation = {}
+    rows = db_fetchall(
+        "SELECT feature_id, actif, proprietaire, date_creation, date_expiration "
+        "FROM fonctionnalites_actives"
+    )
+    flags = {
+        str(row[0]): {
+            "actif": bool(row[1]),
+            "proprietaire": row[2],
+            "date_creation": row[3],
+            "date_expiration": row[4],
+        }
+        for row in rows
+    }
+
+    resultat: dict[str, dict[str, Any]] = {}
+    for identifiant, item in catalogue.items():
+        flag = flags.get(str(identifiant))
+        details = details_implementation.get(str(identifiant), {})
+        resultat[str(identifiant)] = {
+            "feature_id": str(identifiant),
+            "nom": item.get("nom", str(identifiant)),
+            "groupe": item.get("groupe", "Non classée"),
+            "statut_impl": details.get("statut_impl", item.get("statut", "inconnu")),
+            "module_impl": details.get("impl_module"),
+            "fonction_impl": details.get("impl_function"),
+            "dependances": details.get("dependances_externes", []),
+            "note_impl": details.get("note"),
+            "pret": bool(details.get("pret", False)),
+            "actif": bool(flag and flag["actif"]),
+            "flag_configure": flag is not None,
+            "proprietaire": flag.get("proprietaire") if flag else None,
+            "date_creation": flag.get("date_creation") if flag else None,
+            "date_expiration": flag.get("date_expiration") if flag else None,
+        }
+    return resultat

@@ -28,7 +28,9 @@ def _nom_avant_separateur(ligne):
 
 
 def charger_extensions(racine=None):
-    racine = Path(racine) if racine else Path(__file__).resolve().parent.parent
+    # catalogue_extensions.py est dans <repo>/src/core/catalog/ ; les
+    # documents sont dans <repo>/docs, soit trois niveaux au-dessus du fichier.
+    racine = Path(racine) if racine else Path(__file__).resolve().parents[3]
     dossier_docs = racine / "docs"
     extensions = {}
 

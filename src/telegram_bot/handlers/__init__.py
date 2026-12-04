@@ -16,6 +16,7 @@ from telegram_bot.handlers.start import enregistrer_start_handlers
 
 # 2. L'Admin ensuite
 from telegram_bot.admin_handlers import enregistrer_admin_handlers
+from telegram_bot.admin.features import enregistrer_gestion_features_handlers
 
 # Panique (réservé aux administrateurs)
 from telegram_bot.panique_handlers import enregistrer_panique_handlers
@@ -70,6 +71,7 @@ def enregistrer_handlers(bot):
         # --- Priorité haute ---
         ("Start", enregistrer_start_handlers),
         ("Admin", enregistrer_admin_handlers),
+        ("GestionFonctionnalites", enregistrer_gestion_features_handlers),
         ("Panique", enregistrer_panique_handlers),
         # --- Fonctionnalités principales ---
         ("Pronostic", enregistrer_pronostic_handlers),

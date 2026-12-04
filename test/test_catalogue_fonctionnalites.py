@@ -1,21 +1,20 @@
-"""Tests du catalogue complet des fonctionnalités 1 à 137."""
+"""Tests du catalogue central complet des fonctionnalités 1 à 700."""
 
 from core.catalogue_fonctionnalites import (
     obtenir_catalogue,
-    obtenir_fonctionnalite,
     lister_par_statut,
 )
 
 
-def test_catalogue_contient_les_137_fonctionnalites():
+def test_catalogue_contient_les_700_fonctionnalites():
     catalogue = obtenir_catalogue()
-    assert len(catalogue) == 137
-    assert set(catalogue) == {str(numero) for numero in range(1, 138)}
+    assert len(catalogue) == 700
+    assert set(catalogue) == {str(numero) for numero in range(1, 701)}
 
 
 def test_fonctionnalites_requises_sont_documentees():
-    for numero in range(1, 138):
-        item = obtenir_fonctionnalite(numero)
+    catalogue = obtenir_catalogue()
+    for item in catalogue.values():
         assert item["nom"]
         assert item["groupe"]
         assert item["statut"] in {"complete", "partielle", "a_implanter"}
