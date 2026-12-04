@@ -9,9 +9,10 @@ aucune dépendance externe critique.
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
-from core.utils.logs import log_info, log_error
+from core.utils.logs import log_error, log_info
 
 
 # ---------------------------------------------------------------------------
@@ -63,22 +64,43 @@ def pronostic_corners_cartons(match: dict[str, Any]) -> dict[str, Any]:
         Dictionnaire {succes, prono_corners, prono_cartons, cote_estimee}.
     """
     try:
-        corners_moyen = match.get("corners_moyen", 9.5)
-        cartons_moyen = match.get("cartons_moyen", 3.5)
+        if not isinstance(match, dict):
+            raise TypeError("Les données du match doivent être un dictionnaire.")
+        if "corners_moyen" not in match or "cartons_moyen" not in match:
+            return {
+                "succes": False,
+                "prono_corners": None,
+                "prono_cartons": None,
+                "cote_estimee": None,
+                "message": "Statistiques corners/cartons requises; aucune moyenne ne sera inventée.",
+            }
+        corners_moyen = float(match["corners_moyen"])
+        cartons_moyen = float(match["cartons_moyen"])
+        if (
+            not math.isfinite(corners_moyen)
+            or not math.isfinite(cartons_moyen)
+            or not (0 <= corners_moyen <= 40 and 0 <= cartons_moyen <= 20)
+        ):
+            raise ValueError("Les moyennes de corners ou de cartons sont hors limites.")
         prono_corners = "Over 9.5" if corners_moyen >= 9 else "Under 9.5"
         prono_cartons = "Over 3.5" if cartons_moyen >= 3 else "Under 3.5"
-        cote_estimee = round(1.85, 2)
         log_info(f"Prono corners/cartons : {prono_corners} / {prono_cartons}", "PRÉDICTION")
         return {
             "succes": True,
             "prono_corners": prono_corners,
             "prono_cartons": prono_cartons,
-            "cote_estimee": cote_estimee,
+            "cote_estimee": None,
             "message": f"Corners: {prono_corners}, Cartons: {prono_cartons}",
         }
     except Exception as e:
         log_error("Erreur prono corners/cartons", "PRÉDICTION", exception=e)
-        return {"succes": False, "message": str(e)}
+        return {
+            "succes": False,
+            "prono_corners": None,
+            "prono_cartons": None,
+            "cote_estimee": None,
+            "message": str(e),
+        }
 
 
 # ---------------------------------------------------------------------------

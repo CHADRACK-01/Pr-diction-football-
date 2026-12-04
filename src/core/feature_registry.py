@@ -26,7 +26,6 @@ from typing import Any
 
 from core.catalog.catalogue_fonctionnalites import obtenir_catalogue
 
-
 # ---------------------------------------------------------------------------
 # Mapping : feature_id -> {impl_module, impl_function, dependances_externes, statut_impl, note}
 # ---------------------------------------------------------------------------
@@ -133,11 +132,11 @@ FEATURE_IMPL: dict[str, dict[str, Any]] = {
         "note": "Ticket de la semaine en PDF (simulation).",
     },
     "14": {
-        "impl_module": "core.experience.fonctionnalites_restantes",
+        "impl_module": "core.betting.outils_paris",
         "impl_function": "comparer_bookmakers_rdc",
-        "dependances_externes": [],
-        "statut_impl": "complete",
-        "note": "Comparateur de bookmakers RDC.",
+        "dependances_externes": ["cotes_bookmakers"],
+        "statut_impl": "partielle",
+        "note": "Comparaison locale des cotes fournies; collecte des cotes à connecter à une source fiable.",
     },
     "19": {
         "impl_module": "core.experience.fonctionnalites_restantes",
@@ -231,7 +230,7 @@ FEATURE_IMPL: dict[str, dict[str, Any]] = {
         "note": "Historique vérifiable public (hash SHA-256).",
     },
     "9": {
-        "impl_module": "core.experience.fonctionnalites_restantes",
+        "impl_module": "core.predictions.outils_prediction",
         "impl_function": "pronostic_corners_cartons",
         "dependances_externes": [],
         "statut_impl": "complete",
@@ -343,11 +342,11 @@ FEATURE_IMPL: dict[str, dict[str, Any]] = {
         "note": "Pronostics championnats africains (Linafoot, CAN, CAF, Afrique du Sud).",
     },
     "25": {
-        "impl_module": "core.experience.fonctionnalites_restantes",
+        "impl_module": "core.data.outils_donnees",
         "impl_function": "stats_arbitre",
-        "dependances_externes": [],
-        "statut_impl": "complete",
-        "note": "Stats arbitre (cartons, penalties).",
+        "dependances_externes": ["statistiques_arbitres"],
+        "statut_impl": "partielle",
+        "note": "Le calcul local est prêt; les statistiques restent indisponibles tant qu’aucune source arbitre fiable n’est configurée.",
     },
     "27": {
         "impl_module": "core.experience.fonctionnalites_restantes",

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from core.utils.logs import log_info, log_error
+from core.utils.logs import log_error, log_info
 
 
 # ---------------------------------------------------------------------------
@@ -132,25 +132,17 @@ def stats_arbitre(arbitre_id: int) -> dict[str, Any]:
     Returns:
         Dictionnaire {succes, stats, cartons_moyen}.
     """
-    try:
-        stats = {
-            "arbitre_id": arbitre_id,
-            "matchs_diriges": 45,
-            "cartons_jaunes_moyen": 3.2,
-            "cartons_rouges_moyen": 0.4,
-            "penalties_siffles": 8,
-        }
-        log_info(f"Stats arbitre : {arbitre_id}", "DONNÉES")
-        return {
-            "succes": True,
-            "arbitre_id": arbitre_id,
-            "stats": stats,
-            "cartons_moyen": stats["cartons_jaunes_moyen"],
-            "message": "Stats arbitre récupérées",
-        }
-    except Exception as e:
-        log_error("Erreur stats arbitre", "DONNÉES", exception=e)
-        return {"succes": False, "message": str(e)}
+    # Les statistiques d'arbitre ne sont pas dérivables de son seul identifiant.
+    # Ne jamais renvoyer de chiffres de démonstration comme s'ils étaient réels.
+    log_info(f"Stats arbitre indisponibles sans source de données : {arbitre_id}", "DONNÉES")
+    return {
+        "succes": False,
+        "arbitre_id": arbitre_id,
+        "stats": None,
+        "cartons_moyen": None,
+        "disponible": False,
+        "message": "Statistiques indisponibles : aucune source arbitre configurée.",
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -272,13 +264,17 @@ def comparer_compo_predite_officielle(compo_predite: list[str], compo_officielle
         set_pred = set(compo_predite)
         set_off = set(compo_officielle)
         correspondances = set_pred & set_off
-        absents = set_off - set_pred
+        # Les joueurs prédits absents du onze officiel sont les prédictions
+        # manquées; les joueurs officiels non prévus sont des omissions.
+        absents = set_pred - set_off
+        omissions = set_off - set_pred
         taux = round(len(correspondances) / len(set_off) * 100, 1) if set_off else 0.0
         log_info(f"Comparaison compo : précision={taux}%", "DONNÉES")
         return {
             "succes": True,
-            "correspondances": list(correspondances),
-            "absents": list(absents),
+            "correspondances": sorted(correspondances),
+            "absents": sorted(absents),
+            "omissions": sorted(omissions),
             "taux_precision": taux,
             "message": f"Précision : {taux}%",
         }

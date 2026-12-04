@@ -10,9 +10,11 @@ aucune dépendance externe critique par défaut.
 
 from __future__ import annotations
 
+import math
+from datetime import datetime
 from typing import Any
 
-from core.utils.logs import log_info, log_error
+from core.utils.logs import log_error, log_info
 
 
 # ---------------------------------------------------------------------------
@@ -86,35 +88,52 @@ def generer_ticket_semaine_pdf(selections: list[dict[str, Any]], mise: float) ->
 # ---------------------------------------------------------------------------
 # 14 - Comparateur de Bookmakers RDC
 # ---------------------------------------------------------------------------
-def comparer_bookmakers_rdc(match_id: int) -> dict[str, Any]:
-    """Compare les cotes des bookmakers opérant en RDC.
+def comparer_bookmakers_rdc(
+    match_id: int, bookmakers: list[dict[str, Any]] | None = None
+) -> dict[str, Any]:
+    """Compare les cotes fournies; aucune cote de bookmaker n'est inventée.
 
-    Args:
-        match_id: ID du match.
-
-    Returns:
-        Dictionnaire {succes, bookmakers, meilleure_cote}.
+    ``bookmakers`` doit contenir des objets avec ``nom``, ``cote_1``,
+    ``cote_nul`` et ``cote_2``. Ces données doivent provenir d'une source
+    fiable ou être fournies par l'appelant.
     """
     try:
-        bookmakers = [
-            {"nom": "1xBet", "cote_1": 2.10, "cote_nul": 3.40, "cote_2": 3.20},
-            {"nom": "Betway", "cote_1": 2.05, "cote_nul": 3.30, "cote_2": 3.35},
-            {"nom": "Premier Bet", "cote_1": 2.15, "cote_nul": 3.20, "cote_2": 3.10},
-        ]
-        meilleure_1 = max(b["cote_1"] for b in bookmakers)
-        meilleure_nul = max(b["cote_nul"] for b in bookmakers)
-        meilleure_2 = max(b["cote_2"] for b in bookmakers)
+        if not bookmakers:
+            return {
+                "succes": False,
+                "match_id": match_id,
+                "bookmakers": [],
+                "meilleure_cote": None,
+                "disponible": False,
+                "message": "Comparaison impossible : aucune cote fiable n'a été fournie.",
+            }
+        selections = []
+        for bookmaker in bookmakers:
+            if not isinstance(bookmaker, dict) or not bookmaker.get("nom"):
+                raise ValueError("Chaque bookmaker doit avoir un nom et des cotes.")
+            cotes = {
+                cle: float(bookmaker[cle])
+                for cle in ("cote_1", "cote_nul", "cote_2")
+            }
+            if any(not math.isfinite(cote) or cote <= 1 for cote in cotes.values()):
+                raise ValueError("Chaque cote décimale doit être finie et supérieure à 1.")
+            selections.append({"nom": str(bookmaker["nom"]), **cotes})
+        meilleure_cote = {
+            issue: max(b[cle] for b in selections)
+            for issue, cle in (("1", "cote_1"), ("N", "cote_nul"), ("2", "cote_2"))
+        }
         log_info(f"Comparaison bookmakers match {match_id}", "PARIS")
         return {
             "succes": True,
             "match_id": match_id,
-            "bookmakers": bookmakers,
-            "meilleure_cote": {"1": meilleure_1, "N": meilleure_nul, "2": meilleure_2},
-            "message": "Comparaison effectuée",
+            "bookmakers": selections,
+            "meilleure_cote": meilleure_cote,
+            "disponible": True,
+            "message": "Comparaison effectuée à partir des cotes fournies.",
         }
     except Exception as e:
         log_error("Erreur comparaison bookmakers", "PARIS", exception=e)
-        return {"succes": False, "message": str(e)}
+        return {"succes": False, "match_id": match_id, "disponible": False, "message": str(e)}
 
 
 # ---------------------------------------------------------------------------
@@ -140,9 +159,6 @@ def copier_ticket(ticket_id: str) -> dict[str, Any]:
     except Exception as e:
         log_error("Erreur copie ticket", "PARIS", exception=e)
         return {"succes": False, "message": str(e)}
-
-
-from datetime import datetime
 
 
 # ---------------------------------------------------------------------------
