@@ -921,6 +921,48 @@ FEATURE_IMPL: dict[str, dict[str, Any]] = {
         "dependances_externes": [],
         "statut_impl": "complete",
         "note": "Mode expert débloquable après 30 jours d'ancienneté.",
+    },
+    "671": {
+        "impl_module": "core.education.aide",
+        "impl_function": "rediger_fiche_fonctionnalite",
+        "dependances_externes": [],
+        "statut_impl": "complete",
+        "note": "Fiche pédagogique construite à partir du catalogue; contenu générique explicite si la description manque.",
+    },
+    "672": {
+        "impl_module": "core.education.aide",
+        "impl_function": "lister_termes_metier",
+        "dependances_externes": [],
+        "statut_impl": "complete",
+        "note": "Glossaire métier local et déterministe.",
+    },
+    "673": {
+        "impl_module": "core.education.aide",
+        "impl_function": "documenter_exemples_commandes",
+        "dependances_externes": [],
+        "statut_impl": "complete",
+        "note": "Exemples des commandes Telegram documentées.",
+    },
+    "674": {
+        "impl_module": "core.education.aide",
+        "impl_function": "message_aide_contextuel",
+        "dependances_externes": [],
+        "statut_impl": "complete",
+        "note": "Aide contextuelle pour les parcours documentés; contexte inconnu signalé sans inventer de réponse.",
+    },
+    "675": {
+        "impl_module": "core.education.aide",
+        "impl_function": "rediger_tutoriel",
+        "dependances_externes": [],
+        "statut_impl": "complete",
+        "note": "Tutoriel générique de prise en main disponible en commande Telegram.",
+    },
+    "676": {
+        "impl_module": "core.education.aide",
+        "impl_function": "lister_faq",
+        "dependances_externes": [],
+        "statut_impl": "complete",
+        "note": "FAQ éditoriale locale disponible en commande Telegram.",
     }
 }
 

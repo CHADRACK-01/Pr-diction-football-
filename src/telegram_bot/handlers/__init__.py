@@ -10,9 +10,11 @@ ORDRE CRITIQUE :
 5. MenuCommandes AVANT Fallback (sinon fallback intercepte les boutons admin)
 6. Fallback EN DERNIER (attrape tout ce qui n'a pas été traité)
 """
+# ruff: noqa: I001 -- ordre volontaire pour éviter les effets de bord/cycles d'import.
 
 # 1. Le Start en PREMIER
 from telegram_bot.handlers.start import enregistrer_start_handlers
+from telegram_bot.handlers.aide import enregistrer_aide_handlers
 
 # 2. L'Admin ensuite
 from telegram_bot.admin_handlers import enregistrer_admin_handlers
@@ -70,6 +72,7 @@ def enregistrer_handlers(bot):
     handlers_modules = [
         # --- Priorité haute ---
         ("Start", enregistrer_start_handlers),
+        ("Aide", enregistrer_aide_handlers),
         ("Admin", enregistrer_admin_handlers),
         ("GestionFonctionnalites", enregistrer_gestion_features_handlers),
         ("Panique", enregistrer_panique_handlers),

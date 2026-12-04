@@ -15,12 +15,18 @@ from __future__ import annotations
 import csv
 import io
 import json
-from datetime import datetime, timezone, timedelta
+import os
+import tempfile
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from threading import RLock
 from typing import Any
 
-from core.utils.logs import log_info, log_error
+from core.utils.logs import log_error, log_info
 
 TZ_KINSHASA = timezone(timedelta(hours=1))
+_FAQ_LOCK = RLock()
+_FAQ_PATH = Path(__file__).resolve().parents[3] / "data" / "faq_dynamique.json"
 
 
 # ---------------------------------------------------------------------------
@@ -698,26 +704,75 @@ def definir_message_bienvenue(texte: str, admin_id: int) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 # 125 - FAQ Dynamique Admin
 # ---------------------------------------------------------------------------
-def gerer_faq(action: str, question: str = "", reponse: str = "", faq_id: int | None = None) -> dict[str, Any]:
-    """Gère la FAQ dynamique (ajouter, modifier, supprimer).
+def gerer_faq(
+    action: str,
+    question: str = "",
+    reponse: str = "",
+    faq_id: int | None = None,
+    admin_id: int | None = None,
+) -> dict[str, Any]:
+    """Gère une FAQ JSON locale; chaque action est réservée aux admins.
 
     Args:
         action: "ajouter", "modifier", "supprimer", "lister".
         question: Question de la FAQ.
         reponse: Réponse associée.
         faq_id: ID de la FAQ (pour modifier/supprimer).
+        admin_id: Identifiant de l'administrateur appelant.
 
     Returns:
         Dictionnaire {succes, message}.
     """
     try:
-        log_info(f"FAQ : action={action}, id={faq_id}", "ADMINISTRATION")
-        return {
-            "succes": True,
-            "action": action,
-            "faq_id": faq_id,
-            "message": f"FAQ {action} effectuée",
-        }
+        if action not in {"ajouter", "modifier", "supprimer", "lister"}:
+            return {"succes": False, "message": "Action FAQ invalide"}
+        if admin_id is None:
+            return {"succes": False, "message": "Identifiant administrateur requis"}
+        from users import est_administrateur
+        if not est_administrateur(admin_id):
+            return {"succes": False, "message": "Action réservée aux administrateurs"}
+
+        with _FAQ_LOCK:
+            _FAQ_PATH.parent.mkdir(parents=True, exist_ok=True)
+            donnees = json.loads(_FAQ_PATH.read_text(encoding="utf-8")) if _FAQ_PATH.exists() else []
+            if not isinstance(donnees, list) or any(
+                not isinstance(item, dict)
+                or type(item.get("id")) is not int
+                or not isinstance(item.get("question"), str)
+                or not isinstance(item.get("reponse"), str)
+                for item in donnees
+            ):
+                raise ValueError("Format du fichier FAQ invalide")
+            if action == "lister":
+                return {"succes": True, "faq": donnees, "message": "FAQ listée"}
+            if action in {"ajouter", "modifier"}:
+                if not isinstance(question, str) or not question.strip() or len(question) > 500:
+                    return {"succes": False, "message": "Question invalide (1 à 500 caractères)"}
+                if not isinstance(reponse, str) or not reponse.strip() or len(reponse) > 4000:
+                    return {"succes": False, "message": "Réponse invalide (1 à 4000 caractères)"}
+            cible = next((item for item in donnees if item["id"] == faq_id), None)
+            if action == "ajouter":
+                faq_id = max((item["id"] for item in donnees), default=0) + 1
+                donnees.append({"id": faq_id, "question": question.strip(), "reponse": reponse.strip()})
+            elif cible is None:
+                return {"succes": False, "message": "Entrée FAQ introuvable"}
+            elif action == "modifier":
+                cible.update(question=question.strip(), reponse=reponse.strip())
+            else:
+                donnees.remove(cible)
+
+            fd, temporaire = tempfile.mkstemp(prefix="faq-", suffix=".tmp", dir=_FAQ_PATH.parent)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as fichier:
+                    json.dump(donnees, fichier, ensure_ascii=False, indent=2)
+                    fichier.flush()
+                    os.fsync(fichier.fileno())
+                os.replace(temporaire, _FAQ_PATH)
+            finally:
+                if os.path.exists(temporaire):
+                    os.unlink(temporaire)
+        log_info(f"FAQ : action={action}, id={faq_id}, admin={admin_id}", "ADMINISTRATION")
+        return {"succes": True, "action": action, "faq_id": faq_id, "message": f"FAQ {action} effectuée"}
     except Exception as e:
         log_error("Erreur gestion FAQ", "ADMINISTRATION", exception=e)
         return {"succes": False, "message": str(e)}
