@@ -1061,6 +1061,41 @@ FEATURE_IMPL: dict[str, dict[str, Any]] = {
         "dependances_externes": [],
         "statut_impl": "complete",
         "note": "Registre structuré des traitements observables, complété par la documentation avec inconnues signalées.",
+    },
+    "691": {
+        "impl_module": "scripts.audit_betting_imports",
+        "impl_function": "verifier_absence_imports_betting",
+        "dependances_externes": [],
+        "statut_impl": "partielle",
+        "note": "Contrôle statique non destructif; les références actives à core.betting empêchent sa suppression avant migration.",
+    },
+    "692": {
+        "impl_module": "scripts.inventaire_modules",
+        "impl_function": "inventorier_modules_non_importes",
+        "dependances_externes": [],
+        "statut_impl": "complete",
+        "note": "Inventaire statique des modules orphelins sous src; résultats à examiner, aucune suppression automatique.",
+    },
+    "693": {
+        "impl_module": "scripts.audit_scripts",
+        "impl_function": "identifier_scripts_obsoletes",
+        "dependances_externes": [],
+        "statut_impl": "complete",
+        "note": "Identifie les scripts non référencés localement comme candidats à revue; n'efface ni n'archive de fichiers.",
+    },
+    "694": {
+        "impl_module": "scripts.detecter_duplication",
+        "impl_function": "detecter_duplication",
+        "dependances_externes": [],
+        "statut_impl": "complete",
+        "note": "Détecte les blocs Python exacts normalisés sous src; les similarités sont des pistes, sans refactorisation automatique.",
+    },
+    "695": {
+        "impl_module": "scripts.verifier_dependances",
+        "impl_function": "verifier_dependances_obsoletes",
+        "dependances_externes": [],
+        "statut_impl": "partielle",
+        "note": "Audit en lecture seule; la comparaison exige un instantané local et aucune version n'est installée ou modifiée.",
     }
 }
 
