@@ -7,7 +7,7 @@ Il reste disponible pour les stats détaillées d'un match live.
 
 import time
 import requests
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta, timezone
 
 from core.utils.logs import log_info, log_error, log_warning
 from config import API_FOOTBALL_KEYS
@@ -46,6 +46,37 @@ def _extraire_message_erreur(res):
     except Exception:
         pass
     return res.text[:200] if res.text else ""
+
+
+def _extraire_requetes_status(payload):
+    """Extrait le bloc ``requests`` malgré les variantes de schéma de /status."""
+    if not isinstance(payload, dict):
+        return None
+
+    response = payload.get("response")
+    if isinstance(response, dict):
+        requetes = response.get("requests")
+        return requetes if isinstance(requetes, dict) else None
+
+    # Certaines réponses HTTP 200 renvoient ``response`` sous forme de liste.
+    # On accepte un éventuel bloc requests porté par un élément, sinon le quota
+    # est simplement indisponible : la réponse ne doit pas faire échouer le scheduler.
+    if isinstance(response, list):
+        for element in response:
+            if isinstance(element, dict):
+                requetes = element.get("requests")
+                if isinstance(requetes, dict):
+                    return requetes
+    return None
+
+
+def _entier_quota(valeur, defaut=None):
+    if isinstance(valeur, bool):
+        return defaut
+    try:
+        return int(valeur)
+    except (TypeError, ValueError, OverflowError):
+        return defaut
 
 
 def _faire_requete(url, contexte_extra):
@@ -124,9 +155,18 @@ def tester_api():
             )
             if res.status_code == 200:
                 data = res.json()
-                req = data.get("response", {}).get("requests", {})
-                used = req.get("current", 0)
-                limit = req.get("limit_day", 100)
+                req = _extraire_requetes_status(data)
+                if req is None:
+                    log_warning(
+                        message=f"API-Football clé {i + 1} : quota illisible (schéma /status inattendu)",
+                        module="API",
+                        api_context={"source": "api_football", "operation": "status"},
+                    )
+                    # HTTP 200 confirme que l’API est joignable, même si le quota
+                    # n’est pas fourni dans le format attendu.
+                    return True
+                used = _entier_quota(req.get("current"), "inconnu")
+                limit = _entier_quota(req.get("limit_day"), "inconnu")
                 log_info(
                     f"API-Football clé {i + 1} : OK ({used}/{limit})",
                     "API",
@@ -284,11 +324,18 @@ def lire_consommation():
             res = requests.get(f"{BASE_URL}/status", headers=_get_headers(key), timeout=10)
             if res.status_code != 200:
                 continue
-            req = res.json().get("response", {}).get("requests", {})
+            req = _extraire_requetes_status(res.json())
+            if req is None:
+                log_warning(
+                    message=f"API-Football clé {rang} : quota ignoré (schéma /status inattendu)",
+                    module="API",
+                    api_context={"source": "api_football", "operation": "status"},
+                )
+                continue
             resultats.append({
                 "cle": rang,
-                "used": int(req.get("current", 0)),
-                "limit": int(req.get("limit_day", 0)),
+                "used": _entier_quota(req.get("current"), 0),
+                "limit": _entier_quota(req.get("limit_day"), 0),
             })
         except Exception as e:
             log_error(
