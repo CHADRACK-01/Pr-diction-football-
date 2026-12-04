@@ -6,7 +6,3 @@ exclude = [".git", ".venv", "backups_ia", "build", "dist"]
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
 ignore = ["E501"]
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-addopts = "-ra --strict-markers"
