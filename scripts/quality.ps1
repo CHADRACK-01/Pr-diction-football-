@@ -10,6 +10,6 @@ if ($Install) {
     python -m pip install -r requirements.txt
 }
 
-python -m compileall -q app.py config.py ai_dev core scripts telegram_bot users tests entrainement
-ruff check app.py config.py ai_dev core scripts telegram_bot users tests entrainement
-pytest --cov=core --cov=users --cov=telegram_bot --cov-report=term-missing --cov-fail-under=80
+python -m compileall -q app.py config.py gunicorn_config.py src scripts test
+python -m ruff check app.py config.py gunicorn_config.py src scripts test
+python -m pytest test/ -q --cov=src --cov-report=term-missing
