@@ -1,6 +1,7 @@
 """Préparation et envoi des notifications quotidiennes."""
 
 import time
+from html import escape
 from datetime import datetime, timezone, timedelta
 
 from core.utils.logs import log_error, log_info, log_warning
@@ -19,16 +20,18 @@ def formater_conseils_matchs(matchs, maintenant=None):
 
     for index, match in enumerate(top_3, start=1):
         label = match.get("dc_label", "1X")
+        equipe_dom = escape(str(match.get("home", "")), quote=False)
+        equipe_ext = escape(str(match.get("away", "")), quote=False)
         if label == "1X":
-            conseil = f"<b>{match['home']}</b> gagne ou fait match nul"
+            conseil = f"<b>{equipe_dom}</b> gagne ou fait match nul"
         elif label == "X2":
-            conseil = f"<b>{match['away']}</b> gagne ou fait match nul"
+            conseil = f"<b>{equipe_ext}</b> gagne ou fait match nul"
         else:
             conseil = "Il n'y aura pas de match nul"
 
         fiabilite = round(match.get("dc_pct", 0) * 100, 1)
         lignes.extend([
-            f"{index}. <b>{match['home']} vs {match['away']}</b>",
+            f"{index}. <b>{equipe_dom} vs {equipe_ext}</b>",
             f"   👉 Mon conseil : {conseil}",
             f"   📊 (Fiabilité : {fiabilite}%)",
             "",

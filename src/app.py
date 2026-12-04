@@ -10,6 +10,7 @@ Point d'entrée Flask + Scheduler.
 """
 
 import os
+from html import escape
 os.environ["LOKY_MAX_CPU_COUNT"] = "1"
 
 import time
@@ -222,14 +223,16 @@ def _envoyer_notifications():
     
     for i, m in enumerate(top_3, 1):
         label = m.get("dc_label", "1X")
+        equipe_dom = escape(str(m.get("home", "")), quote=False)
+        equipe_ext = escape(str(m.get("away", "")), quote=False)
         if label == "1X":
-            conseil = f"<b>{m['home']}</b> gagne ou fait match nul"
+            conseil = f"<b>{equipe_dom}</b> gagne ou fait match nul"
         elif label == "X2":
-            conseil = f"<b>{m['away']}</b> gagne ou fait match nul"
+            conseil = f"<b>{equipe_ext}</b> gagne ou fait match nul"
         else:
             conseil = "Il n'y aura pas de match nul"
 
-        texte += f"{i}. <b>{m['home']} vs {m['away']}</b>\n"
+        texte += f"{i}. <b>{equipe_dom} vs {equipe_ext}</b>\n"
         texte += f"   👉 Mon conseil : {conseil}\n"
         texte += f"   📊 (Fiabilité : {round(m.get('dc_pct', 0) * 100, 1)}%)\n\n"
 
@@ -253,7 +256,7 @@ def _envoyer_coupons_premium():
     if not charger_modele_universel():
         return
     try:
-        from core.betting.paris_builder import generer_coupons_du_jour
+        from core.betting.paris_builder import generer_coupons_du_jour, formater_coupon
         from users import get_langue
         from users.account_base import _parser_date
         from users.db import db_fetchall

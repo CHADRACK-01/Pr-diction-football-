@@ -1,16 +1,8 @@
-# users/credits.py
-"""
-Crédits de jours Premium, idempotents.
+"""Crédits de jours Premium appliqués de façon atomique et idempotente."""
+from datetime import datetime
 
-Chaque crédit a une RÉFÉRENCE unique (ex. "paiement:42", "code:PREM-XXXX",
-"parrainage:123"). Un même crédit ne peut être appliqué qu'une seule fois,
-même si la demande est répétée ou faite en parallèle.
-
-Principe : on réserve la référence AVANT d'ajouter les jours. Si l'ajout
-échoue, la réservation est libérée pour permettre une nouvelle tentative.
-"""
-from users.database import db_execute, db_fetchone
 from core.utils.logs import log_error, log_info
+from users.database import db_execute, db_fetchall, get_connection
 
 _TABLE_SQL = """
     CREATE TABLE IF NOT EXISTS credits_premium (
@@ -18,100 +10,139 @@ _TABLE_SQL = """
         user_id INTEGER NOT NULL,
         jours INTEGER NOT NULL,
         source TEXT,
-        date_creation TEXT DEFAULT CURRENT_TIMESTAMP
+        date_creation TEXT DEFAULT CURRENT_TIMESTAMP,
+        statut TEXT DEFAULT 'applique'
     )
 """
 
 
 def _assurer_table():
-    db_execute(_TABLE_SQL, db_context={"table": "credits_premium", "operation": "create"})
+    """Crée la table de crédits, en faisant échouer explicitement l’opération."""
+    if db_execute(
+        _TABLE_SQL,
+        db_context={"table": "credits_premium", "operation": "create"},
+    ) is None:
+        raise RuntimeError("Impossible de créer la table credits_premium")
 
 
 def deja_credite(reference):
-    """True si cette référence a déjà été créditée."""
+    """True si cette référence existe déjà dans le registre des crédits."""
     _assurer_table()
-    row = db_fetchone(
+    rows = db_fetchall(
         "SELECT 1 FROM credits_premium WHERE reference = ?",
         params=[reference],
         db_context={"table": "credits_premium", "operation": "check"},
     )
-    return row is not None
-
-
-def crediter_premium(reference, user_id, jours, source="inconnue"):
-    """Crédite `jours` une seule fois pour `reference`.
-
-    La référence est d'abord réservée en statut « en_cours », puis marquée
-    « applique » une fois les jours accordés. Un plantage entre les deux
-    laisse donc une ligne « en_cours » reprise au prochain appel, au lieu
-    d'une référence créditée sans jours accordés.
-
-    Retourne :
-      "ok"    : crédit appliqué maintenant
-      "deja"  : déjà crédité auparavant (rien n'a été ajouté)
-      "echec" : impossible (paramètres invalides, base ou ajout en erreur)
-    """
-    if not reference or not isinstance(user_id, int) or not isinstance(jours, int) or jours <= 0:
-        return "echec"
-
-    _assurer_table()
-    _assurer_colonne_statut_credit()
-
-    # 1. Réserver la référence en la marquant « en_cours » : une seule
-    #    insertion peut réussir (clé primaire). En cas de conflit, on ne
-    #    reprend que si la tentative précédente ne s'est jamais terminée.
-    reserve = db_execute(
-        "INSERT INTO credits_premium (reference, user_id, jours, source, statut) "
-        "VALUES (?, ?, ?, ?, 'en_cours') "
-        "ON CONFLICT(reference) DO UPDATE SET statut = 'en_cours' "
-        "WHERE statut = 'en_cours'",
-        params=[reference, user_id, jours, source],
-        db_context={"table": "credits_premium", "operation": "reserve"},
-    )
-    if reserve is None:
-        return "echec"
-    if reserve == 0:
-        return "deja"
-
-    # 2. Appliquer le crédit
-    from users.account_base import ajouter_jours_premium
-    try:
-        ok = ajouter_jours_premium(user_id, jours)
-    except Exception as e:
-        ok = False
-        log_error(f"Ajout Premium en erreur ({reference})", "CREDITS", exception=e)
-
-    if not ok:
-        # 3. Libérer la réservation : une nouvelle tentative sera possible
-        db_execute(
-            "DELETE FROM credits_premium WHERE reference = ?",
-            params=[reference],
-            db_context={"table": "credits_premium", "operation": "release"},
-        )
-        return "echec"
-
-    # 4. Marquer le crédit comme appliqué
-    db_execute(
-        "UPDATE credits_premium SET statut = 'applique' WHERE reference = ?",
-        params=[reference],
-        db_context={"table": "credits_premium", "operation": "apply"},
-    )
-
-    log_info(f"Crédit appliqué : +{jours}j pour {user_id} ({reference})", "CREDITS")
-    return "ok"
+    return bool(rows)
 
 
 def _assurer_colonne_statut_credit():
-    """Ajoute la colonne `statut` à `credits_premium` si elle n'existe pas."""
+    """Migre les anciennes tables et ne masque pas une panne SQL quelconque."""
     if getattr(_assurer_colonne_statut_credit, "_verifie", False):
         return
-    try:
-        db_execute(
-            "ALTER TABLE credits_premium ADD COLUMN statut TEXT",
-            params=[],
-            db_context={"table": "credits_premium", "operation": "migration_statut"},
+    colonnes = db_fetchall(
+        "PRAGMA table_info(credits_premium)",
+        db_context={"table": "credits_premium", "operation": "inspect_schema"},
+    )
+    if any(colonne[1] == "statut" for colonne in colonnes):
+        _assurer_colonne_statut_credit._verifie = True
+        return
+    resultat = db_execute(
+        "ALTER TABLE credits_premium ADD COLUMN statut TEXT DEFAULT 'applique'",
+        params=[],
+        db_context={"table": "credits_premium", "operation": "migration_statut"},
+    )
+    if resultat is None:
+        # Le helper historique transforme les erreurs SQL en None. Vérifier
+        # explicitement si une autre instance a déjà appliqué la migration.
+        colonnes = db_fetchall(
+            "PRAGMA table_info(credits_premium)",
+            db_context={"table": "credits_premium", "operation": "verify_schema"},
         )
-    except Exception:
-        # Colonne déjà présente : rien à faire.
-        pass
+        if not any(colonne[1] == "statut" for colonne in colonnes):
+            raise RuntimeError("Impossible d’ajouter la colonne statut à credits_premium")
     _assurer_colonne_statut_credit._verifie = True
+
+
+def crediter_premium(reference, user_id, jours, source="inconnue"):
+    """Ajoute les jours une seule fois, dans la même transaction que la référence.
+
+    Retourne ``ok`` si appliqué, ``deja`` si la référence existe et ``echec``
+    si les paramètres, l’utilisateur ou la base empêchent l’opération.
+    """
+    if (
+        not isinstance(reference, str)
+        or not reference.strip()
+        or not isinstance(user_id, int)
+        or isinstance(user_id, bool)
+        or not isinstance(jours, int)
+        or isinstance(jours, bool)
+        or jours <= 0
+    ):
+        return "echec"
+
+    conn = None
+    transaction_ouverte = False
+    try:
+        _assurer_table()
+        _assurer_colonne_statut_credit()
+        conn = get_connection()
+        conn.execute("BEGIN")
+        transaction_ouverte = True
+        insertion = conn.execute(
+            "INSERT INTO credits_premium (reference, user_id, jours, source, statut) "
+            "VALUES (?, ?, ?, ?, 'en_cours') ON CONFLICT(reference) DO NOTHING",
+            (reference, user_id, jours, source),
+        )
+        if insertion.rowcount == 0:
+            conn.rollback()
+            transaction_ouverte = False
+            return "deja"
+
+        maintenant = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        mise_a_jour = conn.execute(
+            """
+            UPDATE utilisateurs
+            SET status = 'premium',
+                date_expiration = datetime(
+                    CASE
+                        WHEN status = 'premium'
+                             AND date_expiration IS NOT NULL
+                             AND datetime(date_expiration) IS NOT NULL
+                             AND datetime(date_expiration) > datetime(?)
+                        THEN datetime(date_expiration)
+                        ELSE datetime(?)
+                    END,
+                    ?
+                )
+            WHERE user_id = ?
+            """,
+            (maintenant, maintenant, f"+{jours} days", user_id),
+        )
+        if mise_a_jour.rowcount == 0:
+            conn.rollback()
+            transaction_ouverte = False
+            return "echec"
+
+        conn.execute(
+            "UPDATE credits_premium SET statut = 'applique' WHERE reference = ?",
+            (reference,),
+        )
+        conn.commit()
+        transaction_ouverte = False
+        log_info(f"Crédit appliqué : +{jours}j pour {user_id} ({reference})", "CREDITS")
+        return "ok"
+    except Exception as exc:
+        if conn is not None and transaction_ouverte:
+            try:
+                conn.rollback()
+            except Exception as rollback_error:
+                log_error("Rollback du crédit Premium impossible", "CREDITS", exception=rollback_error)
+        log_error(f"Échec du crédit Premium ({reference})", "CREDITS", exception=exc)
+        return "echec"
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception as close_error:
+                log_error("Fermeture de connexion de crédit impossible", "CREDITS", exception=close_error)

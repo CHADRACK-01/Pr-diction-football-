@@ -193,12 +193,12 @@ def test_generer_coupons_du_jour_cote_estimee_si_absente():
     assert coupons[0]["cote_totale"] == coupons[0]["cote_estimee"]
 
 
-def test_assurance_combine_produit_des_cotes_gagnantes():
+def test_assurance_combine_moyenne_toutes_les_combinaisons_gagnantes():
     selections = [{"cote": 2.0}, {"cote": 1.8}, {"cote": 2.2}]
     resultat = assurance_combine(selections, mise=100.0)
     gains = resultat["gains_par_scenario"]
-    assert gains["1_sur_3"] == round(100.0 * 2.0, 2)
-    assert gains["2_sur_3"] == round(100.0 * 2.0 * 1.8, 2)
+    assert gains["1_sur_3"] == round(100.0 * (2.0 + 1.8 + 2.2) / 3, 2)
+    assert gains["2_sur_3"] == round(100.0 * (2.0 * 1.8 + 2.0 * 2.2 + 1.8 * 2.2) / 3, 2)
     assert gains["3_sur_3"] == round(100.0 * 2.0 * 1.8 * 2.2, 2)
 
 

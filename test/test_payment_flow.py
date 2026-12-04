@@ -74,22 +74,45 @@ def test_credit_rejoue_ne_double_pas_les_jours(monkeypatch):
     monkeypatch.setattr(credits, "_assurer_table", lambda: None)
     monkeypatch.setattr(credits, "_assurer_colonne_statut_credit", lambda: None)
 
-    # 1re tentative : réservation (1) puis marquage « applique » (1)
-    # 2e tentative : conflit (0) -> déjà crédité, aucun jour ajouté
-    reponses = iter([1, 1, 0])
-    monkeypatch.setattr(credits, "db_execute", lambda *args, **kwargs: next(reponses))
+    class Cursor:
+        def __init__(self, rowcount):
+            self.rowcount = rowcount
 
-    jours_ajoutes = []
+    class Connection:
+        def __init__(self):
+            self.references = set()
+            self.ajouts = 0
 
-    def _faux_ajouter(user_id, jours):
-        jours_ajoutes.append(jours)
-        return True
+        def execute(self, query, params=()):
+            if query == "BEGIN":
+                return Cursor(0)
+            if query.startswith("INSERT INTO credits_premium"):
+                if params[0] in self.references:
+                    return Cursor(0)
+                self.references.add(params[0])
+                return Cursor(1)
+            if "UPDATE utilisateurs" in query:
+                self.ajouts += 1
+                return Cursor(1)
+            if "UPDATE credits_premium" in query:
+                return Cursor(1)
+            raise AssertionError(f"SQL inattendu : {query}")
 
-    monkeypatch.setattr("users.account_base.ajouter_jours_premium", _faux_ajouter)
+        def commit(self):
+            pass
+
+        def rollback(self):
+            pass
+
+        def close(self):
+            pass
+
+    conn = Connection()
+    monkeypatch.setattr(credits, "get_connection", lambda: conn)
 
     assert credits.crediter_premium("ref-rejouee", 42, 30, "test") == "ok"
     assert credits.crediter_premium("ref-rejouee", 42, 30, "test") == "deja"
-    assert jours_ajoutes == [30]
+    assert conn.ajouts == 1
 
 
 def test_saisie_client_echappee_dans_legende_admin():

@@ -92,11 +92,6 @@ def telecharger_tout():
                 })
             except Exception as e:
                 log_warning(f"Match ignoré lors du téléchargement : {e}", "SCRIPTS")
-        try:
-            conn.commit()
-        except Exception as e:
-            log_error("Impossible de valider le lot de matchs", "SCRIPTS", exception=e)
-
         inseres = _inserer_matchs_en_base(all_rows)
         log_info(f"✅ {inseres} matchs traités pour la saison {saison_str}", "SCRIPTS")
         return inseres

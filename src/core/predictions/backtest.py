@@ -1,30 +1,48 @@
-# core/backtest.py
-"""
-Backtest chronologique : que vaudrait la stratégie sur l'historique ?
-
-Entrées : une liste de matchs déjà joués, dans l'ordre chronologique, avec :
-  - p : probabilités du modèle (p_h, p_d, p_a) calculées AVANT le match ;
-  - cotes : cotes de clôture (cote_h, cote_d, cote_a) ;
-  - issue : "H", "D" ou "A".
-
-Mise fixe de 1 unité. Une seule règle : parier sur l'issue dont l'avantage
-(p × cote − 1) dépasse un seuil. Le résultat est donné avec le nombre de paris :
-un ROI sur peu de paris ne prouve rien.
-"""
+"""Backtest chronologique d'une stratégie de pari à mise fixe."""
 import math
+from collections.abc import Mapping, Sequence
 
 ISSUES = ("H", "D", "A")
 
 
-def _cotes_valides(c):
-    try:
-        return all(float(x) > 1.0 for x in c)
-    except (TypeError, ValueError):
+def _vecteur_valide(valeurs, *, probabilites=False):
+    if not isinstance(valeurs, Sequence) or isinstance(valeurs, str | bytes) or len(valeurs) != 3:
         return False
+    try:
+        nombres = [float(valeur) for valeur in valeurs]
+    except (TypeError, ValueError, OverflowError):
+        return False
+    if not all(math.isfinite(valeur) for valeur in nombres):
+        return False
+    if probabilites:
+        return all(0.0 <= valeur <= 1.0 for valeur in nombres) and math.isclose(
+            sum(nombres), 1.0, rel_tol=1e-6, abs_tol=1e-6
+        )
+    return all(valeur > 1.0 for valeur in nombres)
+
+
+def _match_valide(match):
+    if not isinstance(match, Mapping):
+        return None
+    probabilites = match.get("p")
+    cotes = match.get("cotes")
+    issue = match.get("issue")
+    if issue not in ISSUES or not _vecteur_valide(probabilites, probabilites=True):
+        return None
+    if not _vecteur_valide(cotes):
+        return None
+    return [float(value) for value in probabilites], [float(value) for value in cotes], issue
 
 
 def backtest(matchs, seuil_avantage=0.05):
-    """Retourne un dict de résultats. `matchs` : liste de dicts {p, cotes, issue}."""
+    """Retourne les métriques du backtest en ignorant les lignes mal formées."""
+    try:
+        seuil_avantage = float(seuil_avantage)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("seuil_avantage doit être un nombre fini positif") from None
+    if not math.isfinite(seuil_avantage) or seuil_avantage < 0:
+        raise ValueError("seuil_avantage doit être un nombre fini positif")
+
     paris = 0
     gagnants = 0
     mise_totale = 0.0
@@ -33,43 +51,44 @@ def backtest(matchs, seuil_avantage=0.05):
     brier_modele = 0.0
     brier_marche = 0.0
 
-    for m in matchs:
-        p, cotes, issue = m.get("p"), m.get("cotes"), m.get("issue")
-        if issue not in ISSUES or not p or not cotes or not _cotes_valides(cotes):
+    for match in matchs:
+        valide = _match_valide(match)
+        if valide is None:
             continue
+        probabilites, cotes, issue = valide
         matchs_utiles += 1
-        somme_inv = sum(1 / float(c) for c in cotes)
-        marche = [ (1 / float(c)) / somme_inv for c in cotes ]
-        onehot = [1.0 if k == issue else 0.0 for k in ISSUES]
-        brier_modele += sum((p[i] - onehot[i]) ** 2 for i in range(3))
+        somme_inv = sum(1 / cote for cote in cotes)
+        marche = [(1 / cote) / somme_inv for cote in cotes]
+        onehot = [1.0 if resultat == issue else 0.0 for resultat in ISSUES]
+        brier_modele += sum((probabilites[i] - onehot[i]) ** 2 for i in range(3))
         brier_marche += sum((marche[i] - onehot[i]) ** 2 for i in range(3))
 
-        avantages = [p[i] * float(cotes[i]) - 1.0 for i in range(3)]
-        i_best = max(range(3), key=lambda i: avantages[i])
-        if avantages[i_best] <= seuil_avantage:
+        avantages = [probabilites[i] * cotes[i] - 1.0 for i in range(3)]
+        meilleur = max(range(3), key=lambda i: avantages[i])
+        if avantages[meilleur] <= seuil_avantage:
             continue
         paris += 1
         mise_totale += 1.0
-        if ISSUES[i_best] == issue:
+        if ISSUES[meilleur] == issue:
             gagnants += 1
-            gain_total += float(cotes[i_best])
+            gain_total += cotes[meilleur]
 
     roi = (gain_total - mise_totale) / mise_totale if mise_totale else None
     return {
         "matchs_utiles": matchs_utiles,
         "paris": paris,
         "gagnants": gagnants,
-        "taux_reussite": (gagnants / paris) if paris else None,
+        "taux_reussite": gagnants / paris if paris else None,
         "roi": roi,
-        "brier_modele": (brier_modele / matchs_utiles) if matchs_utiles else None,
-        "brier_marche": (brier_marche / matchs_utiles) if matchs_utiles else None,
+        "brier_modele": brier_modele / matchs_utiles if matchs_utiles else None,
+        "brier_marche": brier_marche / matchs_utiles if matchs_utiles else None,
         "seuil": seuil_avantage,
         "fiable": paris >= 300,
     }
 
 
 def lire(res):
-    """Texte honnête à présenter (jamais un ROI sans son effectif)."""
+    """Texte honnête à présenter : jamais un ROI sans son effectif."""
     if res["paris"] == 0:
         return "Aucun pari retenu par la règle : rien à conclure."
     lignes = [
@@ -78,7 +97,10 @@ def lire(res):
         f"ROI : {res['roi'] * 100:+.1f} % (mise fixe)",
     ]
     if res["brier_modele"] is not None:
-        lignes.append(f"Brier modèle {res['brier_modele']:.4f} · marché {res['brier_marche']:.4f} (plus bas = mieux)")
+        lignes.append(
+            f"Brier modèle {res['brier_modele']:.4f} · marché "
+            f"{res['brier_marche']:.4f} (plus bas = mieux)"
+        )
     if not res["fiable"]:
         lignes.append("⚠️ Moins de 300 paris : résultat trop incertain pour conclure.")
     return "\n".join(lignes)

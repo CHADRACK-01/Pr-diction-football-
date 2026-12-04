@@ -10,6 +10,8 @@ Dépendance externe : api_football pour les cotes bookmaker (optionnel).
 
 from __future__ import annotations
 
+import math
+from itertools import combinations
 from typing import Any
 
 from core.betting.value_bet import analyser_value_bet
@@ -378,11 +380,13 @@ def assurance_combine(
     mise: float,
     cotes_reelles: list[float] | None = None,
 ) -> dict[str, Any] | None:
-    """Calcule l'assurance combiné : gains si quelques sélections échouent.
+    """Estime le retour brut d'un pari système à mise répartie également.
 
-    Pour un scénario à ``k`` sélections gagnantes, le gain vaut la mise
-    multipliée par le produit des cotes des sélections gagnantes (les ``k``
-    premières, les sélections étant ordonnées par confiance décroissante).
+    Pour ``k`` gagnants parmi ``n``, calcule la moyenne des retours sur toutes
+    les combinaisons de ``k`` sélections gagnantes, en supposant que la mise
+    est répartie uniformément sur les combinaisons correspondantes. Ce n'est
+    pas une offre de cash-back ou une règle d'assurance bookmaker : les règles
+    réelles et les frais doivent être vérifiés auprès de l'opérateur.
 
     Args:
         selections: Liste des sélections du combiné.
@@ -390,32 +394,45 @@ def assurance_combine(
         cotes_reelles: Cotes réelles de chaque sélection (optionnel).
 
     Returns:
-        Dictionnaire avec gains selon le nombre de sélections gagnantes, ou None.
+        Estimations brutes par nombre de gagnants, ou None si les entrées sont
+        invalides.
     """
-    if not selections or mise <= 0:
+    if not selections:
+        return None
+    nb_selections = len(selections)
+    try:
+        mise = float(mise)
+        cotes = list(cotes_reelles) if cotes_reelles is not None else [
+            s.get("cote") or s.get("cote_estimee") or s.get("cote_totale") or 2.0
+            for s in selections
+        ]
+        cotes = [float(cote) for cote in cotes]
+    except (TypeError, ValueError, OverflowError, AttributeError):
+        return None
+    if (
+        not math.isfinite(mise)
+        or mise <= 0
+        or len(cotes) != nb_selections
+        or not all(math.isfinite(cote) and cote > 1.0 for cote in cotes)
+    ):
         return None
 
-    nb_selections = len(selections)
-    cotes = cotes_reelles or [
-        s.get("cote") or s.get("cote_estimee") or s.get("cote_totale") or 2.0
-        for s in selections
-    ]
-
-    # Calcul des gains pour chaque scénario (0 à nb_selections gagnants)
+    # Moyenne des retours de toutes les sélections de k gagnants possibles.
     resultats = {}
     for nb_gagnants in range(nb_selections + 1):
         if nb_gagnants == 0:
-            gain = 0.0
+            gains = [0.0]
         else:
-            produit_cotes = 1.0
-            for cote in cotes[:nb_gagnants]:
-                produit_cotes *= float(cote)
-            gain = mise * produit_cotes
-        resultats[f"{nb_gagnants}_sur_{nb_selections}"] = round(gain, 2)
+            gains = [
+                mise * math.prod(cotes[index] for index in indices)
+                for indices in combinations(range(nb_selections), nb_gagnants)
+            ]
+        resultats[f"{nb_gagnants}_sur_{nb_selections}"] = round(sum(gains) / len(gains), 2)
 
     return {
         "mise": round(mise, 2),
         "nb_selections": nb_selections,
         "gains_par_scenario": resultats,
-        "remboursement_estime": resultats.get(f"{nb_selections - 1}_sur_{nb_selections}", 0.0),
+        "retour_moyen_estime": resultats.get(f"{nb_selections - 1}_sur_{nb_selections}", 0.0),
+        "hypothese": "pari_systeme_mise_repartie_uniformement; retour_brut_estime, pas une assurance bookmaker",
     }

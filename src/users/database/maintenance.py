@@ -112,7 +112,7 @@ def _creer_table(conn, nom, sql):
             db_context={"table": nom, "query": sql[:200]},
             exception=e,
         )
-        return False
+        raise RuntimeError(f"Impossible de créer la table obligatoire '{nom}'") from e
 
 
 def _ajouter_colonnes_manquantes(conn, table, colonnes):

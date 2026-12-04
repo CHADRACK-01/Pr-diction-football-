@@ -356,13 +356,14 @@ def expirer_premiums():
         expiration = row[1] if len(row) > 1 else None
         expiration_dt = _parser_date(expiration)
         if expiration_dt is None or expiration_dt <= maintenant:
-            expires.append(user_id)
+            expires.append((user_id, expiration))
 
     bascules = 0
-    for user_id in expires:
+    for user_id, expiration_lue in expires:
         rowcount = db_execute(
-            "UPDATE utilisateurs SET status = 'free' WHERE user_id = ?",
-            params=[user_id],
+            "UPDATE utilisateurs SET status = 'free' "
+            "WHERE user_id = ? AND status = 'premium' AND date_expiration IS ?",
+            params=[user_id, expiration_lue],
             db_context={"table": "utilisateurs", "operation": "expire_premium"},
         )
         if rowcount and rowcount > 0:

@@ -9,7 +9,9 @@ from core.utils.logs import log_warning
 
 
 def secret_est_valide():
-    fourni = request.args.get("secret") or request.headers.get("X-Admin-Secret")
+    # Ne jamais accepter un secret dans l’URL : les query strings sont
+    # fréquemment conservées dans les journaux et l’historique navigateur.
+    fourni = request.headers.get("X-Admin-Secret")
     return verifier_token_admin(fourni)
 
 
