@@ -226,19 +226,20 @@ gunicorn app:app -c gunicorn_config.py
 ## Tests
 
 ```powershell
-pytest
+python -m pytest test/ -q
 ```
+
+La CI (`.github/workflows`) reste à ajouter, l'environnement refusant le push des fichiers de workflow.
 
 ## Structure principale
 
 - `app.py` : application Flask, bot Telegram et tâches planifiées
 - `config.py` : configuration et validation des variables d'environnement
-- `core/` : prédictions, statistiques, paiements, alertes et services métier
-- `telegram_bot/` : commandes et gestionnaires Telegram
-- `users/` : utilisateurs, abonnements et accès à la base de données
-- `entrainement/` : entraînement des modèles
+- `src/core/` : prédictions, statistiques, paiements, alertes et services métier
+- `src/telegram_bot/` : commandes et gestionnaires Telegram
+- `src/users/` : utilisateurs, abonnements et accès à la base de données
 - `scripts/` : téléchargement des matchs et mise à jour des résultats
-- `tests/` : tests unitaires et d'intégration
+- `test/` : tests unitaires et d'intégration
 
 ## Base pour les compléments externes
 
