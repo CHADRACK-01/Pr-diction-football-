@@ -241,6 +241,22 @@ def enregistrer_start_handlers(bot):
             )
             return
 
+        # Aucun compte n'est créé avant l'accord explicite à la version courante.
+        try:
+            from core.privacy.operations import consentement_valide
+            if not consentement_valide(user_id):
+                from telegram_bot.handlers.confidentialite import creer_clavier_consentement
+                bot.reply_to(
+                    message,
+                    "Avant de commencer, consultez /confidentialite et choisissez d'accepter ou de refuser le stockage nécessaire au bot.",
+                    reply_markup=creer_clavier_consentement(),
+                )
+                return
+        except Exception as e:
+            log_error("Impossible de vérifier le consentement", "START", user_context=ctx, exception=e)
+            bot.reply_to(message, "Impossible de vérifier votre consentement pour le moment. Réessayez plus tard.")
+            return
+
         # Enregistrement
         try:
             existe_avant = utilisateur_existe(user_id)

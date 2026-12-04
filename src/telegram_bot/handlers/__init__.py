@@ -3,7 +3,7 @@ Point d'entrée des handlers Telegram.
 Ce fichier orchestre l'enregistrement de tous les modules.
 
 ORDRE CRITIQUE :
-1. Start (le plus prioritaire)
+1. Garde-fou de consentement, puis Start
 2. Admin / Panique
 3. Fonctionnalités
 4. Paiements / Prédictions / IA
@@ -15,6 +15,7 @@ ORDRE CRITIQUE :
 # 1. Le Start en PREMIER
 from telegram_bot.handlers.start import enregistrer_start_handlers
 from telegram_bot.handlers.aide import enregistrer_aide_handlers
+from telegram_bot.handlers.confidentialite import enregistrer_confidentialite_handlers
 
 # 2. L'Admin ensuite
 from telegram_bot.admin_handlers import enregistrer_admin_handlers
@@ -71,6 +72,7 @@ from telegram_bot.handlers.fallback import enregistrer_fallback_handlers
 def enregistrer_handlers(bot):
     handlers_modules = [
         # --- Priorité haute ---
+        ("Confidentialite", enregistrer_confidentialite_handlers),
         ("Start", enregistrer_start_handlers),
         ("Aide", enregistrer_aide_handlers),
         ("Admin", enregistrer_admin_handlers),

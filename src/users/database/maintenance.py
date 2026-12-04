@@ -230,6 +230,14 @@ def initialiser_tables():
                     methode_paiement TEXT
                 )
             """,
+            "consentements_utilisateur": """
+                CREATE TABLE IF NOT EXISTS consentements_utilisateur (
+                    user_id INTEGER PRIMARY KEY,
+                    version TEXT NOT NULL,
+                    accepte INTEGER NOT NULL CHECK (accepte IN (0, 1)),
+                    modifie_le TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+            """,
             "compteurs_jour": """
                 CREATE TABLE IF NOT EXISTS compteurs_jour (
                     user_id INTEGER,

@@ -2,6 +2,7 @@ from types import SimpleNamespace
 
 
 def test_recompense_parrainage_echec_transitoire_puis_retry_sans_double_credit(monkeypatch):
+    from core.privacy import operations as privacy_operations
     from telegram_bot.handlers import start
 
     handlers = []
@@ -24,6 +25,7 @@ def test_recompense_parrainage_echec_transitoire_puis_retry_sans_double_credit(m
     referral_attempts = {"count": 0}
 
     monkeypatch.setattr(start, "est_banni", lambda _user_id: False)
+    monkeypatch.setattr(privacy_operations, "consentement_valide", lambda _user_id: True)
     monkeypatch.setattr(start, "utilisateur_existe", lambda user_id: users_exist.get(user_id, False))
 
     def register(user_id, _username, _first_name):

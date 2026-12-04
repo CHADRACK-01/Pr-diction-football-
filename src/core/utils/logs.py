@@ -21,6 +21,9 @@ from datetime import datetime, timezone, timedelta
 from collections import deque
 from typing import Optional, Dict, Any
 
+from core.securite import nettoyer_html
+from core.utils.anonymisation import masquer_texte
+
 # =========================================================
 # IMPORTS CONFIG (tolérants pour éviter les imports circulaires)
 # =========================================================
@@ -95,7 +98,19 @@ def _doit_envoyer(hash_cle: str) -> bool:
     return True
 
 
-from core.securite import nettoyer_html
+def _identifiants_contextuels(user_context: Optional[Dict]) -> list[str]:
+    """Collecte les valeurs à masquer dans le message et les détails associés."""
+    if not user_context:
+        return []
+    return [
+        str(user_context[cle])
+        for cle in ("user_id", "chat_id", "username", "user_name")
+        if user_context.get(cle) not in (None, "")
+    ]
+
+
+def _masquer(texte: Any, user_context: Optional[Dict] = None) -> str:
+    return masquer_texte(str(texte), _identifiants_contextuels(user_context))
 
 
 def _formater_contexte(user_context: Optional[Dict], api_context: Optional[Dict],
@@ -107,19 +122,19 @@ def _formater_contexte(user_context: Optional[Dict], api_context: Optional[Dict]
     if user_context:
         lignes = []
         if user_context.get("user_id"):
-            lignes.append(f"   • ID : <code>{nettoyer_html(user_context['user_id'])}</code>")
+            lignes.append("   • ID : <code>[ID_MASQUÉ]</code>")
         if user_context.get("user_name"):
-            lignes.append(f"   • Nom : {nettoyer_html(user_context['user_name'])}")
+            lignes.append(f"   • Nom : {nettoyer_html(_masquer(user_context['user_name'], user_context))}")
         if user_context.get("username"):
-            lignes.append(f"   • Username : @{nettoyer_html(user_context['username'])}")
+            lignes.append("   • Username : [IDENTIFIANT_MASQUÉ]")
         if user_context.get("chat_id"):
-            lignes.append(f"   • Chat ID : <code>{nettoyer_html(user_context['chat_id'])}</code>")
+            lignes.append("   • Chat ID : <code>[ID_MASQUÉ]</code>")
         if user_context.get("langue"):
             lignes.append(f"   • Langue : {nettoyer_html(user_context['langue'])}")
         if user_context.get("statut"):
             lignes.append(f"   • Statut : {nettoyer_html(user_context['statut'])}")
         if user_context.get("message_text"):
-            msg = str(user_context["message_text"])[:200]
+            msg = _masquer(str(user_context["message_text"])[:200], user_context)
             lignes.append(f"   • Message : <i>\"{nettoyer_html(msg)}\"</i>")
         if user_context.get("command"):
             lignes.append(f"   • Commande : {nettoyer_html(user_context['command'])}")
@@ -137,7 +152,7 @@ def _formater_contexte(user_context: Optional[Dict], api_context: Optional[Dict]
             lignes.append(f"   • Statut HTTP : <code>{nettoyer_html(api_context['http_status'])}</code>")
         if api_context.get("http_body"):
             body = str(api_context["http_body"])[:200]
-            lignes.append(f"   • Réponse : <code>{nettoyer_html(body)}</code>")
+            lignes.append(f"   • Réponse : <code>{nettoyer_html(_masquer(body, user_context))}</code>")
         if api_context.get("attempt"):
             lignes.append(f"   • Tentative : {nettoyer_html(api_context['attempt'])}")
         if api_context.get("duration_ms"):
@@ -148,12 +163,12 @@ def _formater_contexte(user_context: Optional[Dict], api_context: Optional[Dict]
     if db_context:
         lignes = []
         if db_context.get("query"):
-            query = str(db_context["query"])[:300]
+            query = _masquer(str(db_context["query"])[:300], user_context)
             lignes.append(f"   • Requête : <code>{nettoyer_html(query)}</code>")
         if db_context.get("table"):
             lignes.append(f"   • Table : {nettoyer_html(db_context['table'])}")
         if db_context.get("params"):
-            params = str(db_context["params"])[:200]
+            params = _masquer(str(db_context["params"])[:200], user_context)
             lignes.append(f"   • Paramètres : <code>{nettoyer_html(params)}</code>")
         if lignes:
             blocs.append("🗄️ <b>Base de données</b>\n" + "\n".join(lignes))
@@ -164,7 +179,7 @@ def _formater_contexte(user_context: Optional[Dict], api_context: Optional[Dict]
     if extra:
         lignes = []
         for k, v in extra.items():
-            valeur = str(v)[:200]
+            valeur = _masquer(str(v)[:200], user_context)
             lignes.append(f"   • {nettoyer_html(k)} : {nettoyer_html(valeur)}")
         if lignes:
             blocs.append("📋 <b>Détails</b>\n" + "\n".join(lignes))
@@ -270,6 +285,7 @@ def log_info(message: str, module: str = "BOT",
              handler: str | None = None,
              extra: dict[str, Any] | None = None) -> None:
     """Log une information normale (print seulement, pas de Telegram)."""
+    message = _masquer(message, user_context)
     prefixe = f"[{module}]"
     if handler:
         prefixe += f"[{handler}]"
@@ -286,6 +302,7 @@ def log_warning(message: str, module: str = "BOT",
                 exception: Exception | None = None,
                 extra: dict[str, Any] | None = None) -> None:
     """Log un avertissement + envoi Telegram (avec anti-flood)."""
+    message = _masquer(message, user_context)
     prefixe = f"[{module}]"
     if handler:
         prefixe += f"[{handler}]"
@@ -317,6 +334,7 @@ def log_warning(message: str, module: str = "BOT",
     if exception:
         trace = traceback.format_exc()
         if trace and "NoneType: None" not in trace:
+            trace = _masquer(trace, user_context)
             blocs.append(f"\n🔍 <b>Trace</b> :\n<pre>{nettoyer_html(trace[:2500])}</pre>")
 
     texte = "\n".join(blocs)
@@ -331,6 +349,7 @@ def log_error(message: str, module: str = "BOT",
               exception: Exception | None = None,
               extra: dict[str, Any] | None = None) -> None:
     """Log une erreur + envoi Telegram détaillé (avec anti-flood)."""
+    message = _masquer(message, user_context)
     prefixe = f"[{module}]"
     if handler:
         prefixe += f"[{handler}]"
@@ -338,7 +357,7 @@ def log_error(message: str, module: str = "BOT",
 
     trace = ""
     if exception:
-        trace = traceback.format_exc()
+        trace = _masquer(traceback.format_exc(), user_context)
         print(f"{prefixe} 🔥 TRACEBACK:\n{trace}")
 
     hash_cle = _hash_erreur(module, message)
@@ -381,6 +400,7 @@ def log_critical(message: str, module: str = "BOT",
                  exception: Exception | None = None,
                  extra: dict[str, Any] | None = None) -> None:
     """Log une erreur critique (TOUJOURS envoyé, 3 fois, même en flood)."""
+    message = _masquer(message, user_context)
     prefixe = f"[{module}]"
     if handler:
         prefixe += f"[{handler}]"
@@ -388,7 +408,7 @@ def log_critical(message: str, module: str = "BOT",
 
     trace = ""
     if exception:
-        trace = traceback.format_exc()
+        trace = _masquer(traceback.format_exc(), user_context)
         print(f"{prefixe} 🔥 TRACEBACK:\n{trace}")
 
     date_str = datetime.now(TZ_KINSHASA).strftime("%d/%m/%Y à %H:%M:%S")

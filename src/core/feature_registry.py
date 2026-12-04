@@ -991,6 +991,41 @@ FEATURE_IMPL: dict[str, dict[str, Any]] = {
         "dependances_externes": [],
         "statut_impl": "complete",
         "note": "Explique les principales mesures avec avertissements sur leur portée et l'incertitude.",
+    },
+    "681": {
+        "impl_module": "core.privacy.operations",
+        "impl_function": "inventorier_donnees_personnelles",
+        "dependances_externes": [],
+        "statut_impl": "complete",
+        "note": "Inventaire du code du projet avec limites concernant journaux, sauvegardes et services tiers.",
+    },
+    "682": {
+        "impl_module": "core.privacy.operations",
+        "impl_function": "appliquer_duree_conservation",
+        "dependances_externes": [],
+        "statut_impl": "complete",
+        "note": "Purge de tables éphémères allowlistées, simulation par défaut et délais explicites fournis à l'appel.",
+    },
+    "683": {
+        "impl_module": "core.privacy.operations",
+        "impl_function": "effacer_donnees_utilisateur",
+        "dependances_externes": [],
+        "statut_impl": "complete",
+        "note": "Effacement transactionnel des enregistrements d'un identifiant dans les tables connues, après confirmation.",
+    },
+    "684": {
+        "impl_module": "core.privacy.operations",
+        "impl_function": "anonymiser_journal",
+        "dependances_externes": [],
+        "statut_impl": "complete",
+        "note": "Masque les motifs usuels et identifiants exacts fournis; ne remplace pas une politique de logs.",
+    },
+    "685": {
+        "impl_module": "core.privacy.operations",
+        "impl_function": "recueillir_consentement",
+        "dependances_externes": [],
+        "statut_impl": "complete",
+        "note": "Consentement versionné avant l'enregistrement du compte; handlers globaux bloquent les usages sans accord.",
     }
 }
 
