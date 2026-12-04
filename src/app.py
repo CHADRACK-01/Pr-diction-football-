@@ -11,6 +11,7 @@ Point d'entrée Flask + Scheduler.
 
 import os
 from html import escape
+import json
 os.environ["LOKY_MAX_CPU_COUNT"] = "1"
 
 import time
@@ -58,6 +59,11 @@ except Exception as e:
     raise
 
 TZ_KINSHASA = timezone(timedelta(hours=1))
+
+# Contrats des tâches quotidiennes: seuls ces résultats autorisent la persistance.
+RESULTAT_SUCCES = "succes"
+RESULTAT_ECHEC = "echec"
+RESULTAT_AUCUN_MATCH = "aucun_match"
 
 # =========================================================
 # LOCK DB (thread-safe)
@@ -154,8 +160,10 @@ def _get_derniere_execution(cle, defaut=None):
 def _set_derniere_execution(cle, date_str):
     try:
         set_parametre(f"sched_{cle}", date_str, f"Dernière exécution {cle}")
+        return True
     except Exception as e:
         log_error(f"Impossible de persister la dernière exécution '{cle}'", "SCHEDULER", exception=e)
+        return False
 
 
 # Import en tête de module (et non local au scheduler) pour que toute
@@ -193,28 +201,30 @@ def _nettoyer_vieilles_donnees():
         from users.matchs import nettoyer_vieilles_donnees
         total = nettoyer_vieilles_donnees(annees=5)
         log_info(f"Matchs de plus de 5 ans supprimés : {total}.", "SCHEDULER")
+        return RESULTAT_SUCCES
     except Exception as e:
         log_error(message="Erreur nettoyage vieilles données", module="SCHEDULER", exception=e)
+        return RESULTAT_ECHEC
 
 
 def _envoyer_notifications():
     if MODE_TEST:
         log_info("Mode Test : envoi de notifications ignoré.", "NOTIFS")
-        return
+        return RESULTAT_SUCCES
 
     if not charger_modele_universel():
-        return
+        return RESULTAT_ECHEC
 
     try:
         from core.data.daily_matches import get_matchs_du_jour
         matchs = get_matchs_du_jour()
     except Exception as e:
         log_error(message="Erreur récupération matchs notifs", module="NOTIFS", exception=e)
-        return
+        return RESULTAT_ECHEC
 
     if not matchs:
         log_warning("Aucun match pour les notifications du matin.", "NOTIFS")
-        return
+        return RESULTAT_AUCUN_MATCH
 
     top_3 = sorted(matchs, key=lambda x: x.get("dc_pct", 0), reverse=True)[:3]
     
@@ -240,13 +250,37 @@ def _envoyer_notifications():
     texte += "💡 <i>Misez max 2% de votre capital par pari.</i>"
 
     users = get_utilisateurs_notifies()
+    date_cible = datetime.now(TZ_KINSHASA).strftime("%Y-%m-%d")
+    progression = _get_derniere_execution("notifs_jour_progress")
+    try:
+        progression = json.loads(progression) if isinstance(progression, str) else progression
+    except (TypeError, ValueError):
+        progression = None
+    deja_envoyes = set()
+    if isinstance(progression, dict) and progression.get("date") == date_cible:
+        deja_envoyes = {str(uid) for uid in progression.get("envoyes", [])}
+
     succes = 0
+    echecs = 0
     for uid in users:
+        if str(uid) in deja_envoyes:
+            succes += 1
+            continue
         if _envoyer_message_securise(uid, texte, parse_mode="HTML"):
             succes += 1
+            deja_envoyes.add(str(uid))
+            progression = json.dumps(
+                {"date": date_cible, "envoyes": sorted(deja_envoyes)},
+                separators=(",", ":"),
+            )
+            if not _set_derniere_execution("notifs_jour_progress", progression):
+                return RESULTAT_ECHEC
+        else:
+            echecs += 1
         time.sleep(0.1)
         
     log_info(f"Notifications du matin envoyées : {succes}", "NOTIFS")
+    return RESULTAT_ECHEC if echecs else RESULTAT_SUCCES
 
 
 def _envoyer_coupons_premium():
@@ -342,8 +376,11 @@ def _scheduler_notifications():
             if (now.hour, now.minute) >= (3, 5):
                 if _get_derniere_execution("nettoyage_donnees") != date_du_jour:
                     try:
-                        _nettoyer_vieilles_donnees()
-                        _set_derniere_execution("nettoyage_donnees", date_du_jour)
+                        resultat = _nettoyer_vieilles_donnees()
+                        if resultat == RESULTAT_SUCCES:
+                            _set_derniere_execution("nettoyage_donnees", date_du_jour)
+                        else:
+                            log_warning("Nettoyage non validé, nouvelle tentative au prochain cycle", "SCHEDULER")
                     except Exception as e:
                         log_error(
                             message="Échec nettoyage vieilles données, nouvelle tentative au prochain cycle",
@@ -375,12 +412,20 @@ def _scheduler_notifications():
                         )
 
             # heure_notif — Envoi notifications + canal
-            if now.hour == heure_notif:
+            if now.hour >= heure_notif:
                 if _get_derniere_execution("notifs_jour") != date_du_jour:
-                    _envoyer_notifications()
-                    _set_derniere_execution("notifs_jour", date_du_jour)
-                    if est_weekend:
-                        _envoyer_coupons_premium()
+                    try:
+                        resultat = _envoyer_notifications()
+                        # « aucun match » est une issue valide: pas de contenu à envoyer,
+                        # donc on enregistre la journée. Un échec reste retentable.
+                        if resultat in (RESULTAT_SUCCES, RESULTAT_AUCUN_MATCH):
+                            _set_derniere_execution("notifs_jour", date_du_jour)
+                            if est_weekend:
+                                _envoyer_coupons_premium()
+                        else:
+                            log_warning("Notifications non validées, nouvelle tentative au prochain cycle", "SCHEDULER")
+                    except Exception as e:
+                        log_error(message="Échec notifications, nouvelle tentative au prochain cycle", module="SCHEDULER", exception=e)
 
             # Alertes live (buts en direct) : une vérification par tranche de 5 min.
             # Le créneau est mémorisé, donc même si la boucle décale d'une minute,

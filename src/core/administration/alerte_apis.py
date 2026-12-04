@@ -94,24 +94,61 @@ def traiter_resultats(resultats, etat=None):
     return messages
 
 
+class _EtatDiffere:
+    """Tamponne les écritures jusqu'à ce que le message soit envoyé."""
+
+    def __init__(self, etat):
+        self.etat = etat
+        self.initial = {}
+        self.modifie = {}
+
+    def lire(self, nom):
+        courant = self.modifie.get(nom)
+        if courant is None:
+            courant = self.etat.lire(nom)
+            self.initial[nom] = dict(courant)
+        return dict(courant)
+
+    def ecrire(self, nom, valeur):
+        self.modifie[nom] = dict(valeur)
+
+    def appliquer(self, succes):
+        for nom, valeur in self.modifie.items():
+            if not succes:
+                # Garder les contrôles cumulés mais ne jamais marquer un message
+                # comme livré si Telegram a échoué (ni perdre une alerte de retour).
+                valeur["signale"] = self.initial[nom]["signale"]
+            self.etat.ecrire(nom, valeur)
+
+
 def verifier_et_alerter(envoyer, testeurs=None, etat=None):
     """Contrôle les APIs et appelle envoyer(texte) s'il y a un changement d'état.
 
     Retourne le nombre de messages envoyés. Ne lève jamais d'exception.
     """
+    if etat is None:
+        etat = EtatEnBase()
+    differe = _EtatDiffere(etat)
     try:
         resultats = verifier_apis(testeurs)
-        messages = traiter_resultats(resultats, etat)
+        messages = traiter_resultats(resultats, differe)
     except Exception as e:
         log_error(message="Contrôle des APIs impossible", module="API", exception=e)
         return 0
 
     if not messages:
+        differe.appliquer(True)
         return 0
     try:
-        envoyer("\n".join(messages))
+        resultat = envoyer("\n".join(messages))
+        if resultat is False:
+            differe.appliquer(False)
+            log_error(message="Envoi de l'alerte APIs impossible", module="API")
+            return 0
+        differe.appliquer(True)
         log_info(f"Alerte APIs envoyée ({len(messages)} message(s))", "API")
         return len(messages)
     except Exception as e:
+        differe.appliquer(False)
         log_error(message="Envoi de l'alerte APIs impossible", module="API", exception=e)
         return 0

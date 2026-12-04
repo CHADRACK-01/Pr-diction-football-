@@ -36,6 +36,14 @@ def _points(resultat):
     return {"H": 1.0, "D": 0.5, "A": 0.0}[resultat]
 
 
+def _avant_coup_envoi(resultat, cible):
+    """Une cible sans heure exclut toute sa journée; sinon compare les instants."""
+    resultat, cible = str(resultat), str(cible)
+    if len(cible) <= 10 or len(resultat) <= 10:
+        return resultat[:10] < cible[:10]
+    return resultat < cible
+
+
 class EtatEquipes:
     def __init__(self):
         self.elo = {}        # équipe -> rating
@@ -43,9 +51,14 @@ class EtatEquipes:
         self.recents = {}    # équipe -> liste des derniers (points, marques, encaisses)
         self.dernier_jour = {}  # équipe -> date du dernier match (ISO)
         self.date_max = None    # dernière date vue (ISO)
+        self._historique = []   # résultats bruts pour reconstruire un état temporel
 
     # ---------- mise à jour (après le match) ----------
     def mettre_a_jour(self, match):
+        self._historique.append(dict(match))
+        self._appliquer(match)
+
+    def _appliquer(self, match):
         dom, ext = match["home"], match["away"]
         fthg, ftag, ftr = int(match["fthg"]), int(match["ftag"]), match["ftr"]
         jour = _jour(match["date"]).isoformat()
@@ -72,8 +85,16 @@ class EtatEquipes:
 
     # ---------- prédiction (avant le match) ----------
     def predire(self, dom, ext, date):
-        """Renvoie le dict de features pour dom-ext à la date donnée, ou None si
-        l'historique est insuffisant. N'modifie pas l'état."""
+        """Calcule les features sans résultats postérieurs au coup d'envoi cible."""
+        if self._historique:
+            etat = type(self)()
+            admissibles = [m for m in self._historique if _avant_coup_envoi(m["date"], date)]
+            for match in sorted(admissibles, key=lambda m: (str(m["date"]), str(m.get("id", "")))):
+                etat._appliquer(match)
+            return etat._predire_etat(dom, ext, date)
+        return self._predire_etat(dom, ext, date)
+
+    def _predire_etat(self, dom, ext, date):
         for equipe in (dom, ext):
             if self.nb.get(equipe, 0) < MIN_MATCHS_HISTORIQUE:
                 return None
@@ -128,6 +149,7 @@ class EtatEquipes:
             "recents": {k: [list(x) for x in v] for k, v in self.recents.items()},
             "dernier_jour": dict(self.dernier_jour),
             "date_max": self.date_max,
+            "historique": [dict(m) for m in self._historique],
         }
 
     @classmethod
@@ -138,4 +160,5 @@ class EtatEquipes:
         e.recents = {k: [list(x) for x in v] for k, v in d.get("recents", {}).items()}
         e.dernier_jour = dict(d.get("dernier_jour", {}))
         e.date_max = d.get("date_max")
+        e._historique = [dict(m) for m in d.get("historique", [])]
         return e

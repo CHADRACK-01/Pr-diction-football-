@@ -46,21 +46,24 @@ class AdaptateurApiFootball(FournisseurDonneesSportives):
     def _get(self, endpoint: str, params: dict[str, Any] | None = None) -> ResultatAdaptateur:
         if not self._cles:
             return _resultat(False, None, "Aucune clé API-Football configurée (API_FOOTBALL_KEY_1 / API_FOOTBALL_KEY_2)")
-        try:
-            resp = requests.get(f"{BASE_URL}/{endpoint}", headers=self._headers(), params=params or {}, timeout=TIMEOUT_SEC)
-            if resp.status_code == 401 or resp.status_code == 403:
-                self._rotater_cle()
-                return self._get(endpoint, params)  # retry avec la clé suivante
-            if resp.status_code != 200:
-                return _resultat(False, None, f"API-Football erreur HTTP {resp.status_code}")
-            donnees = resp.json()
-            if not donnees.get("success", True) and "errors" in donnees:
-                return _resultat(False, None, str(donnees["errors"]))
-            return _resultat(True, donnees.get("response", []), None)
-        except requests.RequestException as e:
-            return _resultat(False, None, f"Erreur réseau API-Football : {type(e).__name__}")
-        except (ValueError, KeyError) as e:
-            return _resultat(False, None, f"Erreur de parsing API-Football : {type(e).__name__}")
+        index_depart = self._index_cle
+        for decalage in range(len(self._cles)):
+            self._index_cle = (index_depart + decalage) % len(self._cles)
+            try:
+                resp = requests.get(f"{BASE_URL}/{endpoint}", headers=self._headers(), params=params or {}, timeout=TIMEOUT_SEC)
+                if resp.status_code in (401, 403):
+                    continue
+                if resp.status_code != 200:
+                    return _resultat(False, None, f"API-Football erreur HTTP {resp.status_code}")
+                donnees = resp.json()
+                if not donnees.get("success", True) and "errors" in donnees:
+                    return _resultat(False, None, str(donnees["errors"]))
+                return _resultat(True, donnees.get("response", []), None)
+            except requests.RequestException as e:
+                return _resultat(False, None, f"Erreur réseau API-Football : {type(e).__name__}")
+            except (ValueError, KeyError) as e:
+                return _resultat(False, None, f"Erreur de parsing API-Football : {type(e).__name__}")
+        return _resultat(False, None, f"API-Football accès refusé par toutes les clés configurées (HTTP 401/403, {len(self._cles)} clé(s) essayée(s))")
 
     def get_matchs_live(self, competition: str | None = None) -> ResultatAdaptateur:
         params: dict[str, Any] = {"live": "all"}

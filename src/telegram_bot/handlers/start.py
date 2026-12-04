@@ -18,6 +18,8 @@ from users import (
     ajouter_jours_premium, get_statut_label,
     get_compteur_jour, get_limite_jour, utilisateur_existe,
 )
+from users.account_referral import get_parrain
+from users.credits import crediter_premium
 from core.translations import get_text, LANGUES_DISPONIBLES
 from core.utils.logs import log_info, log_error, log_warning
 
@@ -252,23 +254,29 @@ def enregistrer_start_handlers(bot):
             )
             return
 
-        # Parrainage (seulement pour les nouveaux)
+        # Seul un nouvel utilisateur peut enregistrer un parrain. Les récompenses
+        # déjà enregistrées sont toutefois reprises à chaque /start.
         if cree and not existe_avant:
             parts = (message.text or "").split()
             if len(parts) >= 2 and parts[1].startswith("REF"):
                 try:
                     parrain_id = int(parts[1].replace("REF", ""))
                     if parrain_id != user_id and get_user_info(parrain_id):
-                        if set_parrain(user_id, parrain_id):
-                            if utilisateur_existe(user_id):
-                                ajouter_jours_premium(user_id, 1)
-                                ajouter_jours_premium(parrain_id, 1)
-                                log_info(
-                                    f"Parrainage appliqué : {user_id} par {parrain_id}",
-                                    module="START",
-                                    user_context=ctx,
-                                    extra={"parrain_id": parrain_id},
-                                )
+                        associe = False
+                        for _ in range(3):
+                            if set_parrain(user_id, parrain_id):
+                                associe = True
+                                break
+                            if get_parrain(user_id) == parrain_id:
+                                associe = True
+                                break
+                        if not associe:
+                            log_error(
+                                "Échec persistant de l'association du parrainage après 3 tentatives",
+                                module="START",
+                                user_context=ctx,
+                                extra={"parrain_id": parrain_id},
+                            )
                 except ValueError:
                     log_warning(
                         message="Code parrainage invalide",
@@ -283,6 +291,36 @@ def enregistrer_start_handlers(bot):
                         user_context=ctx,
                         exception=e,
                     )
+
+        # L'association persistée est la source de vérité, y compris si un
+        # crédit a échoué lors d'un /start précédent.
+        try:
+            parrain_id = get_parrain(user_id)
+            if parrain_id and parrain_id != user_id and utilisateur_existe(user_id):
+                for beneficiaire_id in (user_id, parrain_id):
+                    reference = f"parrainage:{user_id}:{parrain_id}:{beneficiaire_id}"
+                    resultat = crediter_premium(reference, beneficiaire_id, 1, "parrainage")
+                    if resultat not in ("ok", "deja"):
+                        log_error(
+                            f"Récompense de parrainage à réessayer : {reference}",
+                            module="START",
+                            user_context=ctx,
+                            extra={"parrain_id": parrain_id, "beneficiaire_id": beneficiaire_id},
+                        )
+                    else:
+                        log_info(
+                            f"Récompense de parrainage {resultat} : {beneficiaire_id}",
+                            module="START",
+                            user_context=ctx,
+                            extra={"parrain_id": parrain_id, "reference": reference},
+                        )
+        except Exception as e:
+            log_error(
+                message="Erreur lors de la récompense de parrainage",
+                module="START",
+                user_context=ctx,
+                exception=e,
+            )
 
         envoyer_menu_principal(message.chat.id, user_id, bot)
 

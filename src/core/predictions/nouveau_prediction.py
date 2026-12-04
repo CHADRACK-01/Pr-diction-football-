@@ -155,17 +155,15 @@ CLASSES_1N2_CONTRAT: dict[int | str, str] = {0: "H", 1: "D", 2: "A"}
 
 
 def _etat_a_jour() -> Any | None:
-    """Renvoie l'état des équipes, avancé avec les matchs postérieurs au modèle.
+    """Reconstruit un état indépendant à partir des résultats terminés.
 
-    Seuls les matchs de date strictement postérieure à la dernière date déjà
-    intégrée dans l'état (etat.date_max) sont ajoutés : un match n'est jamais
-    compté deux fois, même si la fonction est appelée plusieurs fois.
+    L'état partagé d'entraînement n'est jamais muté ici: chaque prédiction
+    applique sa propre coupure temporelle dans EtatEquipes.predire.
 
     Returns:
         L'objet EtatEquipes mis à jour, ou None si le modèle n'est pas chargé.
     """
-    etat = global_model_data.get("etat")
-    if etat is None:
+    if global_model_data.get("etat") is None:
         return None
     with _etat_lock:
         rows = db_fetchall(
@@ -173,12 +171,13 @@ def _etat_a_jour() -> Any | None:
             SELECT date, home_team, away_team, fthg, ftag, ftr
             FROM matchs
             WHERE fthg IS NOT NULL AND ftag IS NOT NULL AND ftr IS NOT NULL
-              AND date > ?
+              AND date IS NOT NULL
             ORDER BY date, id
             """,
-            params=[etat.date_max or ""],
             db_context={"table": "matchs", "operation": "features_maj"},
         )
+        from core.catalog.features import EtatEquipes
+        etat = EtatEquipes()
         for r in rows:
             etat.mettre_a_jour({
                 "date": r[0], "home": r[1], "away": r[2],
@@ -199,7 +198,7 @@ def _get_team_features(
     Args:
         home_team: Nom de l'équipe à domicile (déjà mappé en base).
         away_team: Nom de l'équipe à l'extérieur (déjà mappé en base).
-        date: Date du match (YYYY-MM-DD). Si None, utilise la date du jour.
+        date/heure de coup d'envoi. Sans heure, toute la journée est exclue.
 
     Returns:
         Dictionnaire des features, ou None si données insuffisantes.
@@ -207,7 +206,6 @@ def _get_team_features(
     etat = _etat_a_jour()
     if etat is None:
         return None
-    from datetime import datetime, timezone, timedelta
     jour = date or datetime.now(TZ_KINSHASA).strftime("%Y-%m-%d")
     feats = etat.predire(home_team, away_team, jour)
     if feats is None:
@@ -220,20 +218,27 @@ def _get_team_features(
     return feats
 
 
-def _get_h2h(home_team: str, away_team: str) -> dict[str, int] | None:
+def _get_h2h(
+    home_team: str,
+    away_team: str,
+    avant_date: str | None = None,
+) -> dict[str, int] | None:
     """Récupère les 5 dernières confrontations directes.
 
     Returns:
         Dictionnaire avec victoires_h, nuls, victoires_a, total, ou None.
     """
-    rows = db_fetchall(
-        """
+    query = """
         SELECT home_team, away_team, fthg, ftag FROM matchs
-        WHERE (home_team = ? AND away_team = ?) OR (home_team = ? AND away_team = ?)
-        ORDER BY date DESC LIMIT 5
-        """,
-        params=[home_team, away_team, away_team, home_team],
-    )
+        WHERE ((home_team = ? AND away_team = ?) OR (home_team = ? AND away_team = ?))
+          AND fthg IS NOT NULL AND ftag IS NOT NULL
+    """
+    params = [home_team, away_team, away_team, home_team]
+    if avant_date:
+        query += " AND date < ?"
+        params.append(avant_date)
+    query += " ORDER BY date DESC LIMIT 5"
+    rows = db_fetchall(query, params=params)
     if not rows:
         return None
 
@@ -330,6 +335,7 @@ def predire_match_v2(
     away_team: str,
     competition: str = "default",
     cotes_book: dict[str, float] | None = None,
+    date_match: str | None = None,
 ) -> dict[str, Any]:
     """Fonction principale de prédiction V2.
 
@@ -361,7 +367,11 @@ def predire_match_v2(
     if not models:
         return {"erreur": "Modèle IA non chargé. Réessaie dans un instant."}
 
-    feats = _get_team_features(home_team_db, away_team_db)
+    feats = (
+        _get_team_features(home_team_db, away_team_db, date_match)
+        if date_match is not None
+        else _get_team_features(home_team_db, away_team_db)
+    )
     if not feats:
         return {"erreur": f"Pas assez d'historique pour {home_team} vs {away_team}."}
 
@@ -448,7 +458,11 @@ def predire_match_v2(
         result["btts_yes"] = btts_yes
 
         # --- H2H ---
-        result["h2h"] = _get_h2h(home_team_db, away_team_db)
+        result["h2h"] = (
+            _get_h2h(home_team_db, away_team_db, date_match)
+            if date_match is not None
+            else _get_h2h(home_team_db, away_team_db)
+        )
 
         # --- Scores exacts (loi de Poisson, module pur core/poisson.py) ---
         lambda_h, lambda_a = poisson.calculer_lambdas(
@@ -513,6 +527,7 @@ def get_matrice_poisson(
     home_team: str,
     away_team: str,
     max_buts: int | None = None,
+    date_match: str | None = None,
 ) -> dict[str, Any] | None:
     """Calcule la matrice de Poisson complète pour un match.
 
@@ -547,7 +562,11 @@ def get_matrice_poisson(
     home_team_db = NOMS_EQUIPES_MAPPING.get(home_team, home_team)
     away_team_db = NOMS_EQUIPES_MAPPING.get(away_team, away_team)
 
-    feats = _get_team_features(home_team_db, away_team_db)
+    feats = (
+        _get_team_features(home_team_db, away_team_db, date_match)
+        if date_match is not None
+        else _get_team_features(home_team_db, away_team_db)
+    )
     if not feats:
         return None
 

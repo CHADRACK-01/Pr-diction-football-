@@ -157,6 +157,9 @@ def _ajouter_colonnes_manquantes(conn, table, colonnes):
                     db_context={"table": table, "column": nom_col, "type": type_col},
                     exception=e,
                 )
+                raise RuntimeError(
+                    f"Impossible d'ajouter la colonne '{nom_col}' à '{table}'"
+                ) from e
 
 
 def _assurer_schema_catalogue(conn):
