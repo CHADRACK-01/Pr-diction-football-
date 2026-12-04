@@ -8,7 +8,7 @@ from flask import Flask
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from web import routes_public
+from web import routes_public  # noqa: E402
 
 
 SECRET = "test-webhook-secret"
