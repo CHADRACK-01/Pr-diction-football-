@@ -364,12 +364,12 @@ def executer_action_bas(bot, message, text, user_id):
         elif text in ("➕ Ajouter Premium",):
             ADMIN_SESSIONS[user_id] = {"action": "add_premium"}
             msg = bot.send_message(message.chat.id, "Format : ID jours")
-            bot.register_next_step_handler(msg, lambda m: _traiter_add_premium(bot, m, ADMIN_SESSIONS))
+            bot.register_next_step_handler(msg, _verifier_admin_session(bot, _traiter_add_premium))
 
         elif text == "➖ Retirer Premium":
             ADMIN_SESSIONS[user_id] = {"action": "remove_premium"}
             msg = bot.send_message(message.chat.id, "Envoie l'ID utilisateur :")
-            bot.register_next_step_handler(msg, lambda m: _traiter_remove_premium(bot, m, ADMIN_SESSIONS))
+            bot.register_next_step_handler(msg, _verifier_admin_session(bot, _traiter_remove_premium))
 
         elif text in ("Gen 10 jours", "Gen 30 jours", "Gen 90 jours"):
             jours = int(text.split()[1])
@@ -381,7 +381,7 @@ def executer_action_bas(bot, message, text, user_id):
         elif text == "Gen custom":
             ADMIN_SESSIONS[user_id] = {"action": "gen_custom"}
             msg = bot.send_message(message.chat.id, "Format : jours quantite")
-            bot.register_next_step_handler(msg, lambda m: _traiter_gen_custom(bot, m, ADMIN_SESSIONS))
+            bot.register_next_step_handler(msg, _verifier_admin_session(bot, _traiter_gen_custom))
 
         elif text == "👁️ Voir codes dispo":
             codes = get_codes_disponibles(limite=30)
@@ -405,7 +405,7 @@ def executer_action_bas(bot, message, text, user_id):
             cle = text.lower().replace(" ", "_")
             ADMIN_SESSIONS[user_id] = {"action": "param", "cle": cle}
             msg = bot.send_message(message.chat.id, f"Nouvelle valeur pour {text} :")
-            bot.register_next_step_handler(msg, lambda m: _traiter_param(bot, m, ADMIN_SESSIONS))
+            bot.register_next_step_handler(msg, _verifier_admin_session(bot, _traiter_param))
 
         elif text == "👁️ Voir parametres":
             params = get_tous_parametres()
