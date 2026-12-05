@@ -58,6 +58,32 @@ class ApplicationRuntime:
         log_info("Scheduler programmé.", "BOOT")
         return self
 
+    def configurer_webhook(self):
+        """Déclare l'URL publique du webhook pour que Telegram livre les messages.
+
+        Sans cette étape, aucun update n'arrive : /start n'envoie ni message ni
+        clavier. On ne contacte pas Telegram en MODE_TEST.
+        """
+        if self.config.MODE_TEST:
+            return self
+
+        url_webhook = getattr(self.config, "URL_PUBLIQUE_WEBHOOK", "") or ""
+        if not url_webhook:
+            log_warning(
+                "URL publique absente : webhook Telegram non configuré.",
+                "BOOT",
+            )
+            return self
+
+        from web.routes_public import configurer_webhook
+
+        configurer_webhook(
+            self.bot,
+            url_webhook,
+            getattr(self.config, "TELEGRAM_WEBHOOK_SECRET", "") or "",
+        )
+        return self
+
     def _run_scheduler_after_delay(self):
         time.sleep(60)
         self.scheduler_callback()
@@ -65,5 +91,6 @@ class ApplicationRuntime:
     def start(self):
         log_info("Bot prêt (Lazy Loading activé).", "BOOT")
         self.register_routes()
+        self.configurer_webhook()
         self.start_scheduler()
         return self

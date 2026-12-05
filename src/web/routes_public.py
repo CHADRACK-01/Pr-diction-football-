@@ -9,8 +9,10 @@ import telebot
 from flask import request
 from werkzeug.exceptions import RequestEntityTooLarge
 
-from core.utils.logs import log_error, log_warning
+from core.utils.logs import log_error, log_info, log_warning
 
+# Chemin HTTP sur lequel Telegram doit déposer les mises à jour.
+WEBHOOK_PATH = "/webhook"
 
 # Ne jamais créer un thread par requête : le sémaphore ne laisse entrer que
 # quatre traitements simultanés et chaque traitement attend son résultat.
@@ -20,11 +22,37 @@ _webhook_executor = ThreadPoolExecutor(max_workers=_WEBHOOK_WORKERS, thread_name
 _webhook_slots = BoundedSemaphore(_WEBHOOK_WORKERS)
 
 
+def configurer_webhook(bot, url_webhook: str, secret_token: str = "") -> bool:
+    """Déclare l'URL publique du webhook auprès de Telegram.
+
+    Sans cette déclaration, Telegram n'envoie aucune mise à jour : /start reste
+    muet côté utilisateur. L'opération est idempotente et ne lève jamais.
+    """
+    if not url_webhook:
+        log_warning(
+            message="URL publique absente : webhook Telegram non configuré",
+            module="BOOT",
+        )
+        return False
+    try:
+        bot.set_webhook(url_webhook, secret_token=secret_token or None)
+    except Exception as exc:
+        log_error(
+            message="Impossible de configurer le webhook Telegram",
+            module="BOOT",
+            extra={"url_webhook": url_webhook},
+            exception=exc,
+        )
+        return False
+    log_info(f"Webhook Telegram configuré : {url_webhook}", "BOOT")
+    return True
+
+
 def register_public_routes(app, *, bot, initialiser_bdd_si_necessaire):
     # Flask refuse un Content-Length supérieur avant de lire/cacher le corps.
     app.config["MAX_CONTENT_LENGTH"] = _WEBHOOK_BODY_LIMIT
 
-    @app.route("/webhook", methods=["POST"])
+    @app.route(WEBHOOK_PATH, methods=["POST"])
     def webhook():
         secret_attendu = os.environ.get("TELEGRAM_WEBHOOK_SECRET", "")
         secret_recu = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
