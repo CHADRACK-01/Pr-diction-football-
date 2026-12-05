@@ -137,8 +137,8 @@ def _afficher_detail(bot, call, feature_id, groupe_ref, page):
         return
 
     statut_impl = {
-        "complete": "✅ Complète (statut catalogue)",
-        "partielle": "🟡 Partielle (statut catalogue)",
+        "complete": "✅ Complète (vérifiée dans le code)",
+        "partielle": "🟡 Partielle (vérifiée dans le code)",
         "a_implanter": "🔴 À implanter",
     }.get(item["statut_impl"], "❔ Statut inconnu")
     statut_flag = (

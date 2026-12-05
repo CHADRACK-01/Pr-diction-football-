@@ -143,8 +143,10 @@ def enregistrer_completions_handlers(bot):
     @bot.callback_query_handler(func=lambda call: call.data in {"catmenu"} or call.data.startswith(("cat|", "grp|", "fic|")))
     def handle_catalogue_callbacks(call):
         from core.catalogue_fonctionnalites import obtenir_catalogue
+        from core.feature_registry import obtenir_statut_global
 
         catalogue = obtenir_catalogue()
+        statuts_source = obtenir_statut_global()
         data = call.data
 
         try:
@@ -191,11 +193,12 @@ def enregistrer_completions_handlers(bot):
             item = catalogue.get(feature_id)
             if not item:
                 return
+            statut_impl = statuts_source.get(feature_id, {}).get("statut_impl", "a_implanter")
             statuts = {"complete": "✅ Implémentée", "partielle": "🟡 Partielle", "a_implanter": "🔴 À compléter"}
             texte = (
                 f"<b>{feature_id}. {item['nom']}</b>\n"
                 f"Groupe : {item['groupe']}\n"
-                f"Statut : {statuts.get(item['statut'], '❔ Inconnu')}"
+                f"Statut vérifié : {statuts.get(statut_impl, '❔ Inconnu')}"
             )
             bot.edit_message_text(
                 texte,
@@ -258,10 +261,10 @@ def enregistrer_completions_handlers(bot):
                 message,
                 f"🧩 <b>Fonction {feature_id}</b>\n"
                 f"Nom : {resultat.get('nom', 'Inconnu')}\n"
-                f"Statut catalogue : {resultat.get('statut', 'inconnu')}\n"
+                f"Statut du code : {resultat.get('statut', 'inconnu')}\n"
                 f"État runtime : {resultat.get('etat')}\n"
                 f"{resultat.get('message', '')}\n\n"
-                "ℹ️ Cette consultation affiche le statut du catalogue; elle ne lance pas "
+                "ℹ️ Cette consultation vérifie le code source; elle ne lance pas "
                 "automatiquement une action métier.",
                 parse_mode="HTML",
             )
@@ -290,8 +293,10 @@ def creer_menu_catalogue():
 def creer_menu_groupe(groupe_recherche, page=0, taille_page=10):
     import telebot
     from core.catalogue_fonctionnalites import obtenir_catalogue
+    from core.feature_registry import obtenir_statut_global
 
     catalogue = obtenir_catalogue()
+    statuts_source = obtenir_statut_global()
     elements = [
         (feature_id, item)
         for feature_id, item in catalogue.items()
@@ -303,7 +308,8 @@ def creer_menu_groupe(groupe_recherche, page=0, taille_page=10):
     markup = telebot.types.InlineKeyboardMarkup(row_width=1)
     statuts = {"complete": "✅", "partielle": "🟡", "a_implanter": "🔴"}
     for feature_id, item in sous_liste:
-        marqueur = statuts.get(item["statut"], "❔")
+        statut_impl = statuts_source.get(feature_id, {}).get("statut_impl", "a_implanter")
+        marqueur = statuts.get(statut_impl, "❔")
         markup.add(telebot.types.InlineKeyboardButton(
             f"{marqueur} {feature_id}. {item['nom'][:45]}",
             callback_data=f"fic|{feature_id}",
