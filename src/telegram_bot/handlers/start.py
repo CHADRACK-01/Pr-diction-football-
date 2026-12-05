@@ -10,18 +10,27 @@ Handler /start + menu principal.
 """
 
 import telebot
-import config
 
+import config
+from core.translations import LANGUES_DISPONIBLES, get_text
+from core.utils.logs import log_error, log_info, log_warning
+from telegram_bot.bottom_menu import creer_clavier_principal, libelles_boutons_menu
 from users import (
-    enregistrer_utilisateur, get_langue, set_langue, est_banni,
-    get_user_info, est_administrateur, set_parrain,
-    ajouter_jours_premium, get_statut_label,
-    get_compteur_jour, get_limite_jour, utilisateur_existe,
+    ajouter_jours_premium,
+    enregistrer_utilisateur,
+    est_administrateur,
+    est_banni,
+    get_compteur_jour,
+    get_langue,
+    get_limite_jour,
+    get_statut_label,
+    get_user_info,
+    set_langue,
+    set_parrain,
+    utilisateur_existe,
 )
 from users.account_referral import get_parrain
 from users.credits import crediter_premium
-from core.translations import get_text, LANGUES_DISPONIBLES
-from core.utils.logs import log_info, log_error, log_warning
 
 BOT_USERNAME = "MonPronosticFootball_bot"
 
@@ -46,7 +55,7 @@ BOUTONS_MENU = frozenset({
     "🎟️ Codes", "🔧 Features", "💱 Taux",
     # Navigation
     "↩️ Retour au Menu",
-})
+}) | libelles_boutons_menu()
 
 
 def _contexte(user, chat_id=None):
@@ -80,24 +89,14 @@ BOUTONS_ADMIN_SUPPLEMENTAIRES = [
 ]
 
 
-def _creer_clavier_admin():
-    """Clavier de l'administrateur : menu utilisateur complet + boutons admin."""
-    markup = telebot.types.ReplyKeyboardMarkup(resize_keyboard=True, row_width=2)
-    markup.add(*[telebot.types.KeyboardButton(b) for b in BOUTONS_UTILISATEUR])
-    markup.add(*[telebot.types.KeyboardButton(b) for b in BOUTONS_ADMIN_SUPPLEMENTAIRES])
-    return markup
+def _creer_clavier_admin(user_id=None):
+    """Clavier racine hiérarchique de l'administrateur."""
+    return creer_clavier_principal(user_id)
 
 
 def creer_clavier_utilisateur(user_id=None):
-    """Clavier normal pour les utilisateurs (+ Panneau Admin pour un admin)."""
-    markup = telebot.types.ReplyKeyboardMarkup(resize_keyboard=True, row_width=2)
-    markup.add(*[telebot.types.KeyboardButton(b) for b in BOUTONS_UTILISATEUR])
-    try:
-        if user_id is not None and est_administrateur(user_id):
-            markup.add(telebot.types.KeyboardButton("👑 Panneau Admin"))
-    except Exception:
-        pass
-    return markup
+    """Clavier racine utilisateur, avec la rubrique admin si autorisé."""
+    return creer_clavier_principal(user_id)
 
 
 def envoyer_menu_principal(chat_id, user_id, bot, force_langue=None):
@@ -175,7 +174,7 @@ def envoyer_menu_principal(chat_id, user_id, bot, force_langue=None):
         est_admin = False
 
     if est_admin:
-        markup = _creer_clavier_admin()
+        markup = _creer_clavier_admin(user_id)
     else:
         markup = creer_clavier_utilisateur(user_id)
 

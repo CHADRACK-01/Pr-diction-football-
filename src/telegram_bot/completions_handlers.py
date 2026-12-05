@@ -260,7 +260,9 @@ def enregistrer_completions_handlers(bot):
                 f"Nom : {resultat.get('nom', 'Inconnu')}\n"
                 f"Statut catalogue : {resultat.get('statut', 'inconnu')}\n"
                 f"État runtime : {resultat.get('etat')}\n"
-                f"{resultat.get('message', '')}",
+                f"{resultat.get('message', '')}\n\n"
+                "ℹ️ Cette consultation affiche le statut du catalogue; elle ne lance pas "
+                "automatiquement une action métier.",
                 parse_mode="HTML",
             )
         except (TypeError, ValueError):

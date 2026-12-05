@@ -4,9 +4,10 @@ Clavier admin avec tous les boutons.
 Réservé aux administrateurs pour l'instant.
 """
 
+from core.utils.logs import log_error, log_info
+from telegram_bot.bottom_menu import enregistrer_navigation_handlers
+from telegram_bot.handlers.start import _creer_clavier_admin, envoyer_menu_principal
 from users import est_administrateur
-from core.utils.logs import log_info, log_error
-from telegram_bot.handlers.start import envoyer_menu_principal, _creer_clavier_admin
 
 
 def enregistrer_menu_commandes_handlers(bot):
@@ -34,7 +35,7 @@ def enregistrer_menu_commandes_handlers(bot):
             bot.reply_to(message, "⛔ Commande réservée aux administrateurs.")
             return
 
-        markup = _creer_clavier_admin()
+        markup = _creer_clavier_admin(user_id)
 
         bot.reply_to(
             message,
@@ -132,3 +133,5 @@ def enregistrer_menu_commandes_handlers(bot):
                 reply_markup=creer_menu_catalogue(),
                 parse_mode="HTML",
             )
+
+    enregistrer_navigation_handlers(bot)
