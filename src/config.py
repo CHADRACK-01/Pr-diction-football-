@@ -37,6 +37,25 @@ else:
 CANAL_USERNAME = os.environ.get("CANAL_USERNAME", "@pronosticsfootball01")
 CANAL_LIEN = os.environ.get("CANAL_LIEN", "https://t.me/pronosticsfootball01")
 
+# URL publique complète du webhook Telegram. Render expose RENDER_EXTERNAL_URL ;
+# à défaut, PUBLIC_URL/WEBHOOK_URL/BASE_URL peuvent être fournis explicitement.
+def _url_webhook_publique() -> str:
+    base = (
+        os.environ.get("RENDER_EXTERNAL_URL")
+        or os.environ.get("PUBLIC_URL")
+        or os.environ.get("WEBHOOK_URL")
+        or os.environ.get("BASE_URL")
+        or ""
+    ).strip().rstrip("/")
+    if not base:
+        return ""
+    if base.endswith("/webhook"):
+        return base
+    return base + "/webhook"
+
+
+URL_PUBLIQUE_WEBHOOK = _url_webhook_publique()
+
 # =========================================================
 # MODES
 # =========================================================

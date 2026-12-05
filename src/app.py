@@ -33,7 +33,8 @@ activer_capture_globale()
 # =========================================================
 from config import (
     TOKEN, MODE_VITRINE, TURSO_URL, TURSO_TOKEN,
-    ADMIN_ID, verifier_configuration, MODE_TEST
+    ADMIN_ID, verifier_configuration, MODE_TEST,
+    TELEGRAM_WEBHOOK_SECRET, URL_PUBLIQUE_WEBHOOK,
 )
 verifier_configuration()
 
@@ -565,6 +566,8 @@ _runtime_config = SimpleNamespace(
     MODE_VITRINE=MODE_VITRINE,
     MODE_TEST=MODE_TEST,
     ADMIN_ID=ADMIN_ID,
+    TELEGRAM_WEBHOOK_SECRET=TELEGRAM_WEBHOOK_SECRET,
+    URL_PUBLIQUE_WEBHOOK=URL_PUBLIQUE_WEBHOOK,
 )
 
 runtime = ApplicationRuntime(
