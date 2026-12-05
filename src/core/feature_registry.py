@@ -1096,6 +1096,41 @@ FEATURE_IMPL: dict[str, dict[str, Any]] = {
         "dependances_externes": [],
         "statut_impl": "partielle",
         "note": "Audit en lecture seule; la comparaison exige un instantané local et aucune version n'est installée ou modifiée.",
+    },
+    "696": {
+        "impl_module": "scripts.verifier_arborescence",
+        "impl_function": "verifier_arborescence",
+        "dependances_externes": [],
+        "statut_impl": "complete",
+        "note": "Vérifie les chemins structurants documentés sans déplacer, créer ou supprimer de fichiers.",
+    },
+    "697": {
+        "impl_module": "scripts.verifier_fichiers_volumineux",
+        "impl_function": "verifier_fichiers_volumineux",
+        "dependances_externes": [],
+        "statut_impl": "complete",
+        "note": "Mesure les blobs de l'index Git, au seuil configurable, et signale les binaires par heuristique; aucune suppression.",
+    },
+    "698": {
+        "impl_module": "scripts.verifier_docstrings",
+        "impl_function": "verifier_docstrings",
+        "dependances_externes": [],
+        "statut_impl": "complete",
+        "note": "Audit AST des modules et fonctions sous src/core; le code n'est ni importé ni exécuté.",
+    },
+    "699": {
+        "impl_module": "scripts.audit_migrations",
+        "impl_function": "identifier_migrations_inutiles",
+        "dependances_externes": [],
+        "statut_impl": "partielle",
+        "note": "Inventorie les DDL actifs, mais l'historique des schémas déployés manque; aucune migration n'est déclarée inutile ni supprimée.",
+    },
+    "700": {
+        "impl_module": "scripts.dette_technique",
+        "impl_function": "construire_tableau_dette",
+        "dependances_externes": [],
+        "statut_impl": "partielle",
+        "note": "Instantané local 691–699 sans score global; l'historique temporel et sa politique de rétention ne sont pas spécifiés.",
     }
 }
 

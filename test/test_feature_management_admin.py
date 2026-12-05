@@ -44,7 +44,7 @@ def test_catalogue_charge_les_700_entrees_documentees(monkeypatch):
     assert len(catalogue) == 700
     assert "1" in catalogue
     assert "700" in catalogue
-    assert catalogue["700"]["statut_impl"] == "a_implanter"
+    assert catalogue["700"]["statut_impl"] == "partielle"
 
 
 def test_activation_met_a_jour_le_flag_et_historise_admin(monkeypatch):
