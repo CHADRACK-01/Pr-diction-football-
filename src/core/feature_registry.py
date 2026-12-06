@@ -162,41 +162,6 @@ FEATURE_IMPL: dict[str, dict[str, Any]] = {
         "statut_impl": "complete",
         "note": "Bouton STOP d'urgence.",
     },
-    "16": {
-        "impl_module": "core.data.outils_donnees",
-        "impl_function": "gerer_avertissement_jeu_responsable_apres_3_pert",
-        "dependances_externes": [],
-        "statut_impl": "partielle",
-        "note": "Propose une pause de 24 h à partir des résultats fournis; reste à relier à l’historique personnel des pertes.",
-    },
-    "22": {
-        "impl_module": "core.data.outils_donnees",
-        "impl_function": "detecter_momentum",
-        "dependances_externes": [],
-        "statut_impl": "partielle",
-        "note": "Calcule correctement la série contiguë depuis une liste récente; liaison à l’historique local à terminer.",
-    },
-    "38": {
-        "impl_module": "core.data.outils_donnees",
-        "impl_function": "historique_face_a_face",
-        "dependances_externes": ["api_football"],
-        "statut_impl": "partielle",
-        "note": "Calcule victoires, nuls et BTTS depuis les scores fournis; collecte API et fraîcheur des données à intégrer.",
-    },
-    "50": {
-        "impl_module": "core.distribution.outils_distribution",
-        "impl_function": "heure_notification_kinshasa_atteinte",
-        "dependances_externes": [],
-        "statut_impl": "complete",
-        "note": "Scheduler applicatif persistant à 09 h Africa/Kinshasa, avec contrôle testable et reprise après redémarrage.",
-    },
-    "75": {
-        "impl_module": "core.distribution.outils_distribution",
-        "impl_function": "sync_canal_whatsapp",
-        "dependances_externes": ["whatsapp_cloud_api"],
-        "statut_impl": "partielle",
-        "note": "Envoi individuel Meta Cloud API implémenté; exige les variables WHATSAPP_* et les permissions/modèles Meta. Pas d’envoi de groupe/canal natif.",
-    },
     "2": {
         "impl_module": "core.betting.value_bet",
         "impl_function": "est_value_bet",
@@ -220,38 +185,38 @@ FEATURE_IMPL: dict[str, dict[str, Any]] = {
     },
     "16": {
         "impl_module": "core.data.outils_donnees",
-        "impl_function": "generer_avertissement_jeu_responsable",
+        "impl_function": "gerer_avertissement_jeu_responsable_apres_3_pert",
         "dependances_externes": [],
-        "statut_impl": "complete",
-        "note": "Avertissement local sur le jeu responsable.",
+        "statut_impl": "partielle",
+        "note": "Propose une pause de 24 h à partir des résultats fournis; reste à relier à l’historique personnel des pertes.",
     },
     "22": {
         "impl_module": "core.data.outils_donnees",
         "impl_function": "detecter_momentum",
         "dependances_externes": [],
-        "statut_impl": "complete",
-        "note": "Détecteur de série à partir des derniers résultats.",
+        "statut_impl": "partielle",
+        "note": "Calcule la série contiguë depuis une liste récente; liaison à l’historique local à terminer.",
     },
     "38": {
         "impl_module": "core.data.outils_donnees",
         "impl_function": "historique_face_a_face",
-        "dependances_externes": [],
-        "statut_impl": "complete",
-        "note": "Historique face-à-face visuel à partir des rencontres fournies.",
+        "dependances_externes": ["api_football"],
+        "statut_impl": "partielle",
+        "note": "Calcule victoires, nuls et BTTS depuis les scores fournis; collecte API et fraîcheur des données à intégrer.",
     },
     "50": {
         "impl_module": "core.distribution.outils_distribution",
-        "impl_function": "envoyer_notification_heure_kinshasa",
-        "dependances_externes": ["telegram"],
+        "impl_function": "heure_notification_kinshasa_atteinte",
+        "dependances_externes": [],
         "statut_impl": "complete",
-        "note": "Notification à l'heure locale de Kinshasa.",
+        "note": "Scheduler applicatif persistant à 09 h Africa/Kinshasa, avec contrôle testable et reprise après redémarrage.",
     },
     "75": {
         "impl_module": "core.distribution.outils_distribution",
         "impl_function": "sync_canal_whatsapp",
-        "dependances_externes": [],
-        "statut_impl": "complete",
-        "note": "Synchronisation locale du canal WhatsApp.",
+        "dependances_externes": ["whatsapp_cloud_api"],
+        "statut_impl": "partielle",
+        "note": "Envoi individuel Meta Cloud API implémenté; exige les variables WHATSAPP_* et les permissions/modèles Meta. Pas d’envoi de groupe/canal natif.",
     },
     "76": {
         "impl_module": "core.distribution.outils_distribution",
@@ -3781,7 +3746,7 @@ def inspecter_implementation(feature_id: str) -> dict[str, Any]:
         node = next(
             (
                 item for item in declarations
-                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                if isinstance(item, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)
                 and item.name == name
             ),
             None,
@@ -3793,7 +3758,7 @@ def inspecter_implementation(feature_id: str) -> dict[str, Any]:
                 return {"resolution": "cible_non_callable", "callable": False}
             declarations = node.body
 
-    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+    if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
         return {"resolution": "fonction_trouvee", "callable": True}
     if isinstance(node, ast.ClassDef):
         return {"resolution": "classe_trouvee", "callable": True}

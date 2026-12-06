@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 import pytest
 
 import core.distribution.outils_distribution as distribution
+from core.catalog.runtime_700 import obtenir_variables_provider
 from core.data.outils_donnees import (
     detecter_momentum,
     generer_avertissement_jeu_responsable,
@@ -10,7 +11,6 @@ from core.data.outils_donnees import (
     historique_face_a_face,
 )
 from core.feature_registry import obtenir_fonctionnalite
-from core.catalog.runtime_700 import obtenir_variables_provider
 
 
 def test_jeu_responsable_propose_24h_apres_trois_pertes_consecutives():
