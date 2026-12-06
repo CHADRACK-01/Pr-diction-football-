@@ -18,7 +18,8 @@ import time
 import threading
 import telebot
 import requests
-from datetime import datetime, timezone, timedelta
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from flask import Flask, request
 from werkzeug.exceptions import HTTPException
 
@@ -59,7 +60,7 @@ except Exception as e:
     )
     raise
 
-TZ_KINSHASA = timezone(timedelta(hours=1))
+TZ_KINSHASA = ZoneInfo("Africa/Kinshasa")
 
 # Contrats des tâches quotidiennes: seuls ces résultats autorisent la persistance.
 RESULTAT_SUCCES = "succes"
@@ -328,6 +329,8 @@ def _envoyer_coupons_premium():
 # =========================================================
 def _scheduler_notifications():
     global _derniere_alerte_live, _derniere_verif_apis, _derniere_verif_quota, _derniere_verif_pic
+    from core.distribution.outils_distribution import heure_notification_kinshasa_atteinte
+
     log_info("Scheduler démarré...", "SCHEDULER")
     while True:
         try:
@@ -336,10 +339,9 @@ def _scheduler_notifications():
             est_weekend = jour_semaine >= 5
             date_du_jour = now.strftime("%Y-%m-%d")
 
-            try:
-                heure_notif = int(get_parametre("notif_heure", "8"))
-            except Exception:
-                heure_notif = 8
+            # L'heure est une règle du catalogue, non la préférence d'un
+            # ancien paramètre global qui pourrait décaler les envois.
+            heure_notif = 9
 
             _initialiser_bdd_si_necessaire()
 
@@ -415,7 +417,7 @@ def _scheduler_notifications():
                         )
 
             # heure_notif — Envoi notifications + canal
-            if now.hour >= heure_notif:
+            if heure_notification_kinshasa_atteinte(now, heure_notif):
                 if _get_derniere_execution("notifs_jour") != date_du_jour:
                     try:
                         resultat = _envoyer_notifications()

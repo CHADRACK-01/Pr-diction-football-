@@ -22,6 +22,9 @@ from core.utils.logs import log_error, log_info, log_warning
 # ne prouve pas qu'un fournisseur est réellement branché.
 _DEPENDANCES_ENV: dict[str, tuple[tuple[str, ...], ...]] = {
     "api_football": (("API_FOOTBALL_KEY_1",), ("API_FOOTBALL_KEY_2",)),
+    "whatsapp_cloud_api": (
+        ("WHATSAPP_CLOUD_API_TOKEN", "WHATSAPP_PHONE_NUMBER_ID", "WHATSAPP_API_VERSION"),
+    ),
     "paiement_airtel": (("AIRTEL_API_KEY", "AIRTEL_API_URL", "AIRTEL_API_ALLOWED_HOSTS"),),
     "paiement_m-pesa": (("MPESA_API_KEY", "MPESA_API_URL", "MPESA_API_ALLOWED_HOSTS"),),
     "paiement_orange": (("ORANGE_API_KEY", "ORANGE_API_URL", "ORANGE_API_ALLOWED_HOSTS"),),

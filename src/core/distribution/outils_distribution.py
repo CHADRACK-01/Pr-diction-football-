@@ -10,12 +10,28 @@ aucune dépendance externe critique par défaut.
 
 from __future__ import annotations
 
+import re
+from datetime import datetime
 from typing import Any
-from datetime import datetime, timezone, timedelta
+from zoneinfo import ZoneInfo
 
-from core.utils.logs import log_info, log_error
+import requests
 
-TZ_KINSHASA = timezone(timedelta(hours=1))
+from core.configuration import lire_env
+from core.utils.logs import log_error, log_info
+
+TZ_KINSHASA = ZoneInfo("Africa/Kinshasa")
+
+
+def heure_notification_kinshasa_atteinte(maintenant: datetime, heure: int = 9) -> bool:
+    """Vérifie le créneau quotidien en heure locale, même après un redémarrage."""
+    if isinstance(heure, bool) or not isinstance(heure, int) or not 0 <= heure <= 23:
+        raise ValueError("L'heure de notification doit être comprise entre 0 et 23.")
+    if maintenant.tzinfo is None:
+        maintenant = maintenant.replace(tzinfo=TZ_KINSHASA)
+    else:
+        maintenant = maintenant.astimezone(TZ_KINSHASA)
+    return maintenant.hour >= heure
 
 
 # ---------------------------------------------------------------------------
@@ -39,7 +55,7 @@ def envoyer_notification_heure_kinshasa(utilisateurs: list[int], message: str) -
             "destinataires": len(utilisateurs),
             "heure_kinshasa": heure,
             "message": message,
-            "statut": "envoyé (simulation)",
+            "statut": "créneau quotidien géré par le scheduler",
         }
     except Exception as e:
         log_error("Erreur notification Kinshasa", "DISTRIBUTION", exception=e)
@@ -50,27 +66,74 @@ def envoyer_notification_heure_kinshasa(utilisateurs: list[int], message: str) -
 # 75 - Sync Auto Canal WhatsApp
 # ---------------------------------------------------------------------------
 def sync_canal_whatsapp(numero: str, message: str) -> dict[str, Any]:
-    """Synchronise un message vers un canal WhatsApp.
+    """Envoie un texte via WhatsApp Business Cloud API (Meta Graph API).
 
     Args:
-        numero: Numéro WhatsApp du canal.
+        numero: Numéro destinataire international E.164, ex. +243XXXXXXXXX.
         message: Message à diffuser.
 
     Returns:
-        Dictionnaire {succes, numero, statut}.
+        Dictionnaire de résultat sans données destinataire ni secret.
+
+    Variables requises : WHATSAPP_CLOUD_API_TOKEN, WHATSAPP_PHONE_NUMBER_ID
+    et WHATSAPP_API_VERSION (version Graph API supportée par le compte).
+    Les messages proactifs peuvent exiger un modèle approuvé par Meta selon
+    la fenêtre de service WhatsApp active du destinataire.
     """
     try:
-        log_info(f"Sync WhatsApp vers {numero}", "DISTRIBUTION")
+        token = lire_env("WHATSAPP_CLOUD_API_TOKEN")
+        phone_number_id = lire_env("WHATSAPP_PHONE_NUMBER_ID")
+        version = lire_env("WHATSAPP_API_VERSION")
+        if not token or not phone_number_id or not version:
+            log_error("Configuration WhatsApp manquante", "DISTRIBUTION")
+            return {
+                "succes": False,
+                "statut": "configuration_manquante",
+                "message_retour": "Configurer WHATSAPP_CLOUD_API_TOKEN, WHATSAPP_PHONE_NUMBER_ID et WHATSAPP_API_VERSION.",
+            }
+        if not re.fullmatch(r"\d{5,25}", phone_number_id):
+            return {"succes": False, "statut": "configuration_invalide", "message_retour": "Identifiant WhatsApp invalide."}
+        if not re.fullmatch(r"v\d+\.\d+", version):
+            return {"succes": False, "statut": "configuration_invalide", "message_retour": "Version de l’API WhatsApp invalide."}
+        if not isinstance(numero, str) or not re.fullmatch(r"\+?[1-9]\d{7,14}", numero):
+            return {"succes": False, "statut": "destinataire_invalide", "message_retour": "Le destinataire doit être un numéro international valide."}
+        if not isinstance(message, str) or not message.strip() or len(message) > 4096:
+            return {"succes": False, "statut": "message_invalide", "message_retour": "Le texte doit contenir de 1 à 4096 caractères."}
+
+        url = f"https://graph.facebook.com/{version}/{phone_number_id}/messages"
+        reponse = requests.post(
+            url,
+            headers={"Authorization": f"Bearer {token}"},
+            json={
+                "messaging_product": "whatsapp",
+                "recipient_type": "individual",
+                "to": numero.lstrip("+"),
+                "type": "text",
+                "text": {"preview_url": False, "body": message.strip()},
+            },
+            timeout=10,
+            allow_redirects=False,
+        )
+        if not 200 <= reponse.status_code < 300:
+            log_error("Échec de l'envoi WhatsApp Cloud API", "DISTRIBUTION")
+            return {
+                "succes": False,
+                "statut": "echec_fournisseur",
+                "message_retour": "Le fournisseur WhatsApp a refusé l’envoi.",
+            }
+        log_info("Message transmis à WhatsApp Cloud API", "DISTRIBUTION")
         return {
             "succes": True,
-            "numero": numero,
-            "message": message,
-            "statut": "en_attente_configuration_whatsapp_business",
-            "message_retour": "Requiert configuration WhatsApp Business API",
+            "statut": "accepte_par_le_fournisseur",
+            "message_retour": "Message accepté par WhatsApp Cloud API.",
         }
     except Exception as e:
-        log_error("Erreur sync WhatsApp", "DISTRIBUTION", exception=e)
-        return {"succes": False, "message": str(e)}
+        log_error("Erreur pendant l'envoi WhatsApp", "DISTRIBUTION", exception=e)
+        return {
+            "succes": False,
+            "statut": "erreur",
+            "message_retour": "Envoi WhatsApp impossible; l’administration a été alertée.",
+        }
 
 
 # ---------------------------------------------------------------------------

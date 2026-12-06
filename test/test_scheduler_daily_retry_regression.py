@@ -35,7 +35,7 @@ class _StopCycle(BaseException):
 def _run_one_cycle(monkeypatch, app, *, cleanup_result, notification_result, instant=None):
     markers = {}
     calls = []
-    instant = instant or _datetime(2025, 4, 7, 8, 0)  # Lundi, déclenche nettoyage et notifications.
+    instant = instant or _datetime(2025, 4, 7, 9, 0)  # Lundi, déclenche nettoyage et notifications à 09 h.
 
     class Clock:
         @classmethod
@@ -99,7 +99,19 @@ def test_aucun_match_est_un_resultat_valide_persistable(app_module, monkeypatch)
     assert markers["nettoyage_donnees"] == "2025-04-07"
 
 
-def test_notification_echouee_reste_eligible_apres_heure_configuree(app_module, monkeypatch):
+def test_notification_matinale_ne_part_pas_avant_09h_kinshasa(app_module, monkeypatch):
+    markers, _ = _run_one_cycle(
+        monkeypatch,
+        app_module,
+        cleanup_result=app_module.RESULTAT_SUCCES,
+        notification_result=app_module.RESULTAT_SUCCES,
+        instant=_datetime(2025, 4, 7, 8, 59),
+    )
+
+    assert "notifs_jour" not in markers
+
+
+def test_notification_echouee_reste_eligible_apres_09h_kinshasa(app_module, monkeypatch):
     markers, _ = _run_one_cycle(
         monkeypatch, app_module,
         cleanup_result=app_module.RESULTAT_SUCCES,

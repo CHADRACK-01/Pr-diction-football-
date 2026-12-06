@@ -10,6 +10,9 @@ dépendances externes minimales.
 
 from __future__ import annotations
 
+import math
+import re
+from html import escape as html_escape
 from typing import Any
 
 from core.utils.logs import log_error, log_info
@@ -48,7 +51,44 @@ def verifier_compo_officielle(match_id: int) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 # 16 - Avertissement Jeu Responsable
 # ---------------------------------------------------------------------------
-def generer_avertissement_jeu_responsable(mise: float, bankroll: float) -> dict[str, Any]:
+def gerer_avertissement_jeu_responsable_apres_3_pert(
+    resultats_recents: list[str],
+) -> dict[str, Any]:
+    """Propose, sans bloquer l'utilisateur, une pause de 24 h après 3 pertes.
+
+    Les résultats sont fournis du plus récent au plus ancien et utilisent V,
+    D ou N. Il s'agit d'une recommandation, pas d'un blocage du compte.
+    """
+    try:
+        if not isinstance(resultats_recents, list) or any(
+            resultat not in {"V", "D", "N"} for resultat in resultats_recents
+        ):
+            return {"succes": False, "message": "Résultats récents invalides."}
+        pertes = 0
+        for resultat in resultats_recents:
+            if resultat != "D":
+                break
+            pertes += 1
+        pause = pertes >= 3
+        return {
+            "succes": True,
+            "pertes_consecutives": pertes,
+            "pause_proposee": pause,
+            "duree_pause_heures": 24 if pause else 0,
+            "avertissement": (
+                "Après trois pertes consécutives, nous vous proposons une pause de 24 h. "
+                "Ne cherchez pas à récupérer vos pertes."
+                if pause else "Aucune pause de 24 h déclenchée par la série récente."
+            ),
+        }
+    except Exception as e:
+        log_error("Erreur contrôle jeu responsable", "JEU_RESPONSABLE", exception=e)
+        return {"succes": False, "message": "Impossible de contrôler la série de résultats."}
+
+
+def generer_avertissement_jeu_responsable(
+    mise: float, bankroll: float, resultats_recents: list[str] | None = None
+) -> dict[str, Any]:
     """Génère un avertissement de jeu responsable.
 
     Args:
@@ -59,7 +99,20 @@ def generer_avertissement_jeu_responsable(mise: float, bankroll: float) -> dict[
         Dictionnaire {succes, avertissement, pourcentage_risque}.
     """
     try:
-        pourcentage = (mise / bankroll * 100) if bankroll > 0 else 0
+        if (
+            isinstance(mise, bool) or isinstance(bankroll, bool)
+            or not isinstance(mise, int | float)
+            or not isinstance(bankroll, int | float)
+            or not math.isfinite(mise) or not math.isfinite(bankroll)
+            or mise < 0 or bankroll <= 0
+        ):
+            return {"succes": False, "message": "Mise ou bankroll invalide."}
+        pourcentage = mise / bankroll * 100
+        controle = gerer_avertissement_jeu_responsable_apres_3_pert(
+            resultats_recents or []
+        )
+        if not controle["succes"]:
+            return controle
         avertissement = ""
         if pourcentage > 10:
             avertissement = "⚠️ Risque élevé : mise > 10% de votre bankroll."
@@ -67,13 +120,18 @@ def generer_avertissement_jeu_responsable(mise: float, bankroll: float) -> dict[
             avertissement = "⚠️ Attention : mise > 5% de votre bankroll."
         else:
             avertissement = "✅ Mise raisonnable par rapport à votre bankroll."
-        log_info(f"Avertissement jeu responsable : {pourcentage:.1f}% de bankroll", "SÉCURITÉ")
+        if controle["pause_proposee"]:
+            avertissement = f"{avertissement} {controle['avertissement']}"
+        log_info("Évaluation jeu responsable effectuée", "SÉCURITÉ")
         return {
             "succes": True,
             "pourcentage_risque": round(pourcentage, 1),
             "avertissement": avertissement,
             "mise": mise,
             "bankroll": bankroll,
+            "pertes_consecutives": controle["pertes_consecutives"],
+            "pause_proposee": controle["pause_proposee"],
+            "duree_pause_heures": controle["duree_pause_heures"],
             "message": avertissement,
         }
     except Exception as e:
@@ -94,13 +152,23 @@ def detecter_momentum(resultats_derniers: list[str]) -> dict[str, Any]:
         Dictionnaire {succes, momentum, serie, confiance}.
     """
     try:
+        if not isinstance(resultats_derniers, list) or any(
+            resultat not in {"V", "D", "N"} for resultat in resultats_derniers
+        ):
+            return {"succes": False, "message": "Liste de résultats invalide."}
         victoires = resultats_derniers.count("V")
         defaites = resultats_derniers.count("D")
         nuls = resultats_derniers.count("N")
         total = len(resultats_derniers)
-        if victoires >= 3:
+        resultat_recent = resultats_derniers[0] if resultats_derniers else None
+        serie_courante = 0
+        for resultat in resultats_derniers:
+            if resultat != resultat_recent:
+                break
+            serie_courante += 1
+        if resultat_recent == "V" and serie_courante >= 3:
             momentum = "positif"
-        elif defaites >= 3:
+        elif resultat_recent == "D" and serie_courante >= 3:
             momentum = "negatif"
         else:
             momentum = "neutre"
@@ -112,6 +180,8 @@ def detecter_momentum(resultats_derniers: list[str]) -> dict[str, Any]:
             "victoires": victoires,
             "defaites": defaites,
             "nuls": nuls,
+            "resultat_serie": resultat_recent,
+            "serie_courante": serie_courante,
             "confiance": confiance,
             "message": f"Momentum {momentum}",
         }
@@ -227,11 +297,66 @@ def historique_face_a_face(equipe1: str, equipe2: str, rencontres: list[dict[str
         Dictionnaire {succes, rencontres, stats_h2h}.
     """
     try:
+        if (
+            not isinstance(equipe1, str) or not isinstance(equipe2, str)
+            or not equipe1.strip() or not equipe2.strip()
+            or len(equipe1) > 100 or len(equipe2) > 100 or equipe1 == equipe2
+            or not isinstance(rencontres, list)
+            or any(not isinstance(r, dict) for r in rencontres)
+        ):
+            return {"succes": False, "message": "Équipes ou rencontres invalides."}
         victoires_e1 = sum(1 for r in rencontres if r.get("gagnant") == equipe1)
         victoires_e2 = sum(1 for r in rencontres if r.get("gagnant") == equipe2)
         nuls = sum(1 for r in rencontres if r.get("gagnant") == "Nul")
         total = len(rencontres)
-        log_info(f"H2H {equipe1} vs {equipe2} : {total} rencontre(s)", "DONNÉES")
+        btts_oui = 0
+        btts_disponibles = 0
+        details = []
+        lignes_tableau = ["# | Score | BTTS"]
+        for rencontre in rencontres:
+            if not isinstance(rencontre, dict):
+                continue
+            buts1 = rencontre.get(
+                "buts_equipe1", rencontre.get("home_goals", rencontre.get("fthg"))
+            )
+            buts2 = rencontre.get(
+                "buts_equipe2", rencontre.get("away_goals", rencontre.get("ftag"))
+            )
+            score = rencontre.get("score")
+            if (buts1 is None or buts2 is None) and isinstance(score, str):
+                match_score = re.fullmatch(r"\s*(\d+)\s*[-–:]\s*(\d+)\s*", score)
+                if match_score:
+                    buts1, buts2 = map(int, match_score.groups())
+            valide = all(
+                isinstance(but, int | float) and not isinstance(but, bool)
+                and math.isfinite(but) and but >= 0
+                for but in (buts1, buts2)
+            )
+            if valide and rencontre.get("gagnant") not in (equipe1, equipe2, "Nul"):
+                if buts1 > buts2:
+                    victoires_e1 += 1
+                elif buts2 > buts1:
+                    victoires_e2 += 1
+                else:
+                    nuls += 1
+            btts = bool(valide and buts1 > 0 and buts2 > 0)
+            if valide:
+                btts_disponibles += 1
+                btts_oui += int(btts)
+            details.append({
+                "score": f"{buts1}-{buts2}" if valide else "—",
+                "btts": btts if valide else None,
+            })
+            lignes_tableau.append(
+                f"{len(details)} | {details[-1]['score']} | "
+                f"{'Oui' if btts else 'Non' if valide else 'N/D'}"
+            )
+        taux_btts = round(100 * btts_oui / btts_disponibles, 1) if btts_disponibles else None
+        tableau = (
+            f"{html_escape(equipe1)} vs {html_escape(equipe2)}\n" + "\n".join(lignes_tableau)
+            + f"\nBTTS Oui : {btts_oui}/{btts_disponibles}"
+        )
+        log_info(f"Historique face-à-face traité : {total} rencontre(s)", "DONNÉES")
         return {
             "succes": True,
             "equipe1": equipe1,
@@ -240,6 +365,11 @@ def historique_face_a_face(equipe1: str, equipe2: str, rencontres: list[dict[str
             "victoires_equipe1": victoires_e1,
             "victoires_equipe2": victoires_e2,
             "nuls": nuls,
+            "btts_oui": btts_oui,
+            "btts_analysables": btts_disponibles,
+            "taux_btts_pct": taux_btts,
+            "details_rencontres": details,
+            "tableau": tableau,
             "message": "Historique H2H généré",
         }
     except Exception as e:

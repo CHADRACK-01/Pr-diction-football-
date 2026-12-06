@@ -35,11 +35,6 @@ def lancer_scheduler(*, bot, timezone, initialiser_bdd, get_parametre,
             now = datetime.now(timezone)
             date_du_jour = now.strftime("%Y-%m-%d")
 
-            try:
-                heure_notif = int(get_parametre("notif_heure", "8"))
-            except (TypeError, ValueError):
-                heure_notif = 8
-
             initialiser_bdd()
 
             # 02:00 — Mise à jour des résultats : rattrapage dès que 02:00 est atteinte.
