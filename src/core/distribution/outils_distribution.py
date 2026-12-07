@@ -11,8 +11,12 @@ aucune dépendance externe critique par défaut.
 from __future__ import annotations
 
 import re
+import smtplib
+import ssl
 from datetime import datetime
+from email.message import EmailMessage
 from typing import Any
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import requests
@@ -139,61 +143,249 @@ def sync_canal_whatsapp(numero: str, message: str) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 # 76 - Post Auto Facebook
 # ---------------------------------------------------------------------------
-def publier_facebook(page_id: str, message: str, lien: str | None = None) -> dict[str, Any]:
-    """Publie un message automatique sur une page Facebook.
+def publier_facebook(page_id: str | None, message: str, lien: str | None = None) -> dict[str, Any]:
+    """Publie explicitement un texte sur la Page configurée via Meta Graph API.
 
-    Args:
-        page_id: ID de la page Facebook.
-        message: Texte de la publication.
-        lien: Lien optionnel à inclure.
-
-    Returns:
-        Dictionnaire {succes, page_id, statut}.
+    Ce helper n'ajoute ni planification, ni sélection de ticket, ni envoi
+    automatique. Les secrets sont lus à l'exécution et ne figurent jamais dans
+    les URLs, les résultats ou les logs.
     """
     try:
-        log_info(f"Publication Facebook page {page_id}", "DISTRIBUTION")
+        page_configuree = lire_env("FACEBOOK_PAGE_ID")
+        token = lire_env("FACEBOOK_ACCESS_TOKEN")
+        version = lire_env("FACEBOOK_API_VERSION")
+        if not page_configuree or not token or not version:
+            log_error("Configuration Facebook Graph API manquante", "DISTRIBUTION")
+            return {
+                "succes": False,
+                "statut": "configuration_manquante",
+                "message_retour": "Configurer FACEBOOK_PAGE_ID, FACEBOOK_ACCESS_TOKEN et FACEBOOK_API_VERSION.",
+            }
+        if not re.fullmatch(r"\d{5,25}", page_configuree) or not re.fullmatch(r"v\d+\.\d+", version):
+            log_error("Configuration Facebook Graph API invalide", "DISTRIBUTION")
+            return {
+                "succes": False,
+                "statut": "configuration_invalide",
+                "message_retour": "La configuration Facebook est invalide.",
+            }
+        cible = page_id or page_configuree
+        if not isinstance(cible, str) or cible != page_configuree:
+            return {
+                "succes": False,
+                "statut": "page_non_autorisee",
+                "message_retour": "La publication est limitée à la Page Facebook configurée.",
+            }
+        if not isinstance(message, str) or not message.strip() or len(message) > 5000:
+            return {
+                "succes": False,
+                "statut": "message_invalide",
+                "message_retour": "Le texte doit contenir de 1 à 5000 caractères.",
+            }
+
+        payload: dict[str, str] = {"message": message.strip()}
+        if lien is not None:
+            if not isinstance(lien, str) or len(lien) > 2048 or any(c in lien for c in "\r\n"):
+                return {"succes": False, "statut": "lien_invalide", "message_retour": "Le lien fourni est invalide."}
+            try:
+                parsed = urlsplit(lien)
+            except ValueError:
+                return {"succes": False, "statut": "lien_invalide", "message_retour": "Le lien fourni est invalide."}
+            if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+                return {"succes": False, "statut": "lien_invalide", "message_retour": "Seuls les liens HTTPS publics sont acceptés."}
+            payload["link"] = lien
+
+        url = f"https://graph.facebook.com/{version}/{page_configuree}/feed"
+        reponse = requests.post(
+            url,
+            data=payload,
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=10,
+            allow_redirects=False,
+        )
+        if not 200 <= reponse.status_code < 300:
+            log_error("Meta Graph API a refusé la publication Facebook", "DISTRIBUTION")
+            return {
+                "succes": False,
+                "statut": "echec_fournisseur",
+                "message_retour": "Facebook n'a pas accepté la publication; l’administration a été alertée.",
+            }
+        donnees = reponse.json()
+        identifiant = donnees.get("id") if isinstance(donnees, dict) else None
+        if not isinstance(identifiant, str) or len(identifiant) > 255:
+            log_error("Réponse Facebook inattendue après publication", "DISTRIBUTION")
+            return {
+                "succes": False,
+                "statut": "reponse_fournisseur_invalide",
+                "message_retour": "La réponse du fournisseur Facebook est invalide.",
+            }
+        log_info("Publication Facebook acceptée par le fournisseur", "DISTRIBUTION")
         return {
             "succes": True,
-            "page_id": page_id,
-            "message": message,
-            "lien": lien,
-            "statut": "en_attente_token_facebook",
-            "message_retour": "Requiert page Facebook + token d'accès",
+            "statut": "publiee",
+            "publication_id": identifiant,
+            "message_retour": "Publication acceptée par Facebook.",
         }
-    except Exception as e:
-        log_error("Erreur publication Facebook", "DISTRIBUTION", exception=e)
-        return {"succes": False, "message": str(e)}
+    except (requests.RequestException, OSError, ValueError, TypeError) as exc:
+        log_error("Erreur réseau ou réponse invalide pour Facebook", "DISTRIBUTION", exception=exc)
+        return {
+            "succes": False,
+            "statut": "erreur",
+            "message_retour": "La publication Facebook a échoué; l’administration a été alertée.",
+        }
+    except Exception as exc:
+        log_error("Erreur inattendue pendant la publication Facebook", "DISTRIBUTION", exception=exc)
+        return {
+            "succes": False,
+            "statut": "erreur",
+            "message_retour": "La publication Facebook a échoué; l’administration a été alertée.",
+        }
 
 
 # ---------------------------------------------------------------------------
 # 80 - Résumé Email Hebdo
 # ---------------------------------------------------------------------------
 def generer_resume_email_hebdo(pronos_semaine: list[dict[str, Any]]) -> dict[str, Any]:
-    """Génère un résumé hebdomadaire par email.
-
-    Args:
-        pronos_semaine: Liste des pronostics de la semaine.
-
-    Returns:
-        Dictionnaire {succes, sujet, corps, nb_pronos}.
-    """
+    """Génère localement un résumé texte et des statistiques observées."""
     try:
+        if not isinstance(pronos_semaine, list) or len(pronos_semaine) > 500:
+            raise ValueError("La liste doit contenir au plus 500 pronostics.")
         nb = len(pronos_semaine)
-        sujet = f"Résumé de vos pronostics - Semaine ({nb} pronos)"
-        corps = "Bonjour,\n\nVoici le résumé de vos pronostics de la semaine :\n\n"
+        gagnes = perdus = en_cours = 0
+        lignes = []
         for p in pronos_semaine:
-            corps += f"• {p.get('match', '')} : {p.get('prono', '')} - Résultat : {p.get('resultat', 'En cours')}\n"
+            if not isinstance(p, dict):
+                raise ValueError("Chaque pronostic doit être un objet.")
+            match = p.get("match", "")
+            pronostic = p.get("prono", "")
+            resultat = p.get("resultat", "En cours")
+            if any(not isinstance(v, str) for v in (match, pronostic, resultat)):
+                raise ValueError("Les champs du pronostic doivent être du texte.")
+            match, pronostic, resultat = (" ".join(v.split()) for v in (match, pronostic, resultat))
+            if any(len(v) > 160 for v in (match, pronostic, resultat)):
+                raise ValueError("Un champ du pronostic dépasse la longueur autorisée.")
+            statut = resultat.casefold()
+            if statut in {"gagné", "gagne", "win", "won", "correct", "réussi", "reussi"}:
+                gagnes += 1
+            elif statut in {"perdu", "perdue", "loss", "lost", "incorrect", "raté", "rate"}:
+                perdus += 1
+            else:
+                en_cours += 1
+            lignes.append(f"- {match or 'Match non précisé'} : {pronostic or 'Prono non précisé'} — {resultat}")
+        sujet = f"Résumé de vos pronostics de la semaine ({nb})"
+        corps = (
+            "Bonjour,\n\nVoici le résumé de vos pronostics de la semaine.\n"
+            f"Total : {nb} | gagnés : {gagnes} | perdus : {perdus} | en cours/non résolus : {en_cours}\n\n"
+        )
+        corps += "\n".join(lignes) if lignes else "Aucun pronostic enregistré cette semaine."
+        corps += "\n\nLes résultats passés ne garantissent pas les résultats futurs. Jouez responsable.\n"
         log_info(f"Résumé email hebdo généré : {nb} pronos", "DISTRIBUTION")
         return {
             "succes": True,
             "sujet": sujet,
             "corps": corps,
             "nb_pronos": nb,
-            "message": "Résumé email généré",
+            "statistiques": {"gagnes": gagnes, "perdus": perdus, "en_cours": en_cours},
+            "message": "Résumé généré localement; aucun email n'a été envoyé.",
         }
-    except Exception as e:
-        log_error("Erreur résumé email", "DISTRIBUTION", exception=e)
-        return {"succes": False, "message": str(e)}
+    except (TypeError, ValueError) as exc:
+        log_error("Données invalides pour le résumé email hebdomadaire", "DISTRIBUTION", exception=exc)
+        return {"succes": False, "statut": "donnees_invalides", "message": "Les données du résumé sont invalides."}
+    except Exception as exc:
+        log_error("Erreur résumé email hebdomadaire", "DISTRIBUTION", exception=exc)
+        return {"succes": False, "statut": "erreur", "message": "Le résumé email n'a pas pu être généré."}
+
+
+def envoyer_resume_email_hebdo(
+    destinataire: str,
+    pronos_semaine: list[dict[str, Any]],
+    consentement: bool = False,
+) -> dict[str, Any]:
+    """Envoie un résumé après consentement explicite via SMTP STARTTLS.
+
+    Les préférences d'abonnement, la vérification d'adresse et le scheduler
+    doivent être fournis par l'appelant. Rien n'est envoyé par défaut.
+    """
+    try:
+        if consentement is not True:
+            return {
+                "succes": False,
+                "statut": "consentement_requis",
+                "message_retour": "Un consentement email explicite est requis.",
+            }
+        if not isinstance(destinataire, str) or len(destinataire) > 254 or "\n" in destinataire or "\r" in destinataire:
+            return {"succes": False, "statut": "destinataire_invalide", "message_retour": "Adresse email invalide."}
+        if not re.fullmatch(r"[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+", destinataire.strip()):
+            return {"succes": False, "statut": "destinataire_invalide", "message_retour": "Adresse email invalide."}
+
+        resume = generer_resume_email_hebdo(pronos_semaine)
+        if not resume.get("succes"):
+            return resume
+        host = lire_env("EMAIL_SMTP_HOST")
+        port_raw = lire_env("EMAIL_SMTP_PORT")
+        username = lire_env("EMAIL_SMTP_USERNAME")
+        password = lire_env("EMAIL_SMTP_PASSWORD")
+        expediteur = lire_env("EMAIL_FROM")
+        if not all((host, port_raw, username, password, expediteur)):
+            log_error("Configuration SMTP hebdomadaire manquante", "DISTRIBUTION")
+            return {
+                "succes": False,
+                "statut": "configuration_manquante",
+                "message_retour": "Configurer les variables EMAIL_SMTP_* et EMAIL_FROM; l’administration a été alertée.",
+            }
+        if not re.fullmatch(r"[A-Za-z0-9.-]{1,253}", host):
+            log_error("Hôte SMTP hebdomadaire invalide", "DISTRIBUTION")
+            return {"succes": False, "statut": "configuration_invalide", "message_retour": "La configuration SMTP est invalide."}
+        if not re.fullmatch(r"\d{1,5}", port_raw):
+            log_error("Port SMTP hebdomadaire invalide", "DISTRIBUTION")
+            return {"succes": False, "statut": "configuration_invalide", "message_retour": "La configuration SMTP est invalide."}
+        port = int(port_raw)
+        if (
+            not 1 <= port <= 65535
+            or len(expediteur) > 254
+            or not re.fullmatch(r"[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+", expediteur)
+        ):
+            log_error("Expéditeur ou port SMTP hebdomadaire invalide", "DISTRIBUTION")
+            return {"succes": False, "statut": "configuration_invalide", "message_retour": "La configuration SMTP est invalide."}
+
+        email_message = EmailMessage()
+        email_message["Subject"] = resume["sujet"]
+        email_message["From"] = expediteur
+        email_message["To"] = destinataire.strip()
+        email_message.set_content(resume["corps"])
+        with smtplib.SMTP(host, port, timeout=10) as serveur:
+            serveur.ehlo()
+            serveur.starttls(context=ssl.create_default_context())
+            serveur.ehlo()
+            serveur.login(username, password)
+            refus = serveur.send_message(email_message)
+        if refus:
+            log_error("Le fournisseur SMTP a refusé un destinataire", "DISTRIBUTION")
+            return {
+                "succes": False,
+                "statut": "echec_fournisseur",
+                "message_retour": "Le fournisseur email a refusé l'envoi; l’administration a été alertée.",
+            }
+        log_info("Résumé hebdomadaire transmis au fournisseur email", "DISTRIBUTION")
+        return {
+            "succes": True,
+            "statut": "accepte_par_le_fournisseur",
+            "nb_pronos": resume["nb_pronos"],
+            "message_retour": "Résumé accepté par le fournisseur email.",
+        }
+    except (OSError, smtplib.SMTPException, TypeError, ValueError) as exc:
+        log_error("Erreur SMTP pendant l'envoi du résumé hebdomadaire", "DISTRIBUTION", exception=exc)
+        return {
+            "succes": False,
+            "statut": "erreur",
+            "message_retour": "L'email hebdomadaire n'a pas pu être envoyé; l’administration a été alertée.",
+        }
+    except Exception as exc:
+        log_error("Erreur inattendue pendant l'envoi du résumé hebdomadaire", "DISTRIBUTION", exception=exc)
+        return {
+            "succes": False,
+            "statut": "erreur",
+            "message_retour": "L'email hebdomadaire n'a pas pu être envoyé; l’administration a été alertée.",
+        }
 
 
 # ---------------------------------------------------------------------------

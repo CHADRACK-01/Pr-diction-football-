@@ -16,7 +16,6 @@ from core.feature_registry import (
 )
 from core.utils.logs import log_error, log_info, log_warning
 
-
 # Chaque groupe interne peut avoir plusieurs façons valides d'être configuré.
 # Une intégration inconnue reste bloquante : configurer une variable générique
 # ne prouve pas qu'un fournisseur est réellement branché.
@@ -24,6 +23,18 @@ _DEPENDANCES_ENV: dict[str, tuple[tuple[str, ...], ...]] = {
     "api_football": (("API_FOOTBALL_KEY_1",), ("API_FOOTBALL_KEY_2",)),
     "whatsapp_cloud_api": (
         ("WHATSAPP_CLOUD_API_TOKEN", "WHATSAPP_PHONE_NUMBER_ID", "WHATSAPP_API_VERSION"),
+    ),
+    "facebook_graph_api": (
+        ("FACEBOOK_PAGE_ID", "FACEBOOK_ACCESS_TOKEN", "FACEBOOK_API_VERSION"),
+    ),
+    "smtp_email": (
+        (
+            "EMAIL_SMTP_HOST",
+            "EMAIL_SMTP_PORT",
+            "EMAIL_SMTP_USERNAME",
+            "EMAIL_SMTP_PASSWORD",
+            "EMAIL_FROM",
+        ),
     ),
     "paiement_airtel": (("AIRTEL_API_KEY", "AIRTEL_API_URL", "AIRTEL_API_ALLOWED_HOSTS"),),
     "paiement_m-pesa": (("MPESA_API_KEY", "MPESA_API_URL", "MPESA_API_ALLOWED_HOSTS"),),

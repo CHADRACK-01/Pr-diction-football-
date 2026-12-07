@@ -312,3 +312,70 @@ def generer_statut_tiktok(prono: str, match: str, cote: float) -> dict[str, Any]
     except Exception as e:
         log_error("Erreur génération statut TikTok", "CONTENU", exception=e)
         return {"succes": False, "message": str(e)}
+
+
+# ---------------------------------------------------------------------------
+# 77 - Générateur de légende TikTok
+# ---------------------------------------------------------------------------
+def generer_legende_tiktok(
+    match: str,
+    pronostic: str,
+    raisons: list[str],
+    cote: float | None = None,
+) -> dict[str, Any]:
+    """Construit une légende courte à partir de trois éléments fournis.
+
+    Cette fonction ne calcule pas de probabilités et n'invente pas d'arguments.
+    """
+    try:
+        if not isinstance(match, str) or not match.strip() or len(match.strip()) > 120:
+            raise ValueError("Le match doit être un texte de 1 à 120 caractères.")
+        if not isinstance(pronostic, str) or not pronostic.strip() or len(pronostic.strip()) > 160:
+            raise ValueError("Le pronostic doit être un texte de 1 à 160 caractères.")
+        if not isinstance(raisons, list) or len(raisons) < 3:
+            raise ValueError("Trois raisons concrètes sont requises.")
+        raisons_sûres = []
+        for raison in raisons[:3]:
+            if not isinstance(raison, str):
+                raise ValueError("Chaque raison doit être du texte.")
+            raison = " ".join(raison.split())
+            if not raison or len(raison) > 180:
+                raise ValueError("Chaque raison doit contenir de 1 à 180 caractères.")
+            raisons_sûres.append(raison)
+        if cote is not None:
+            if isinstance(cote, bool) or not isinstance(cote, int | float):
+                raise ValueError("La cote doit être numérique.")
+            if not math.isfinite(float(cote)) or float(cote) <= 1:
+                raise ValueError("La cote doit être finie et supérieure à 1.")
+
+        lignes = [f"⚽ 3 raisons de suivre ce pronostic : {match.strip()}"]
+        lignes.extend(f"{index}. {raison}" for index, raison in enumerate(raisons_sûres, 1))
+        lignes.append(f"Pronostic : {pronostic.strip()}")
+        if cote is not None:
+            lignes.append(f"Cote fournie : {float(cote):.2f}")
+        lignes.extend(("#Kinshasa #Football", "Pronostic indicatif; aucun résultat n'est garanti. Jouez responsable."))
+        legende = "\n".join(lignes)
+        if len(legende) > 2000:
+            raise ValueError("La légende dépasse la limite de 2000 caractères.")
+        log_info("Légende TikTok générée à partir des faits fournis", "CONTENU")
+        return {
+            "succes": True,
+            "legende": legende,
+            "hashtags": ["#Kinshasa", "#Football"],
+            "nb_raisons": len(raisons_sûres),
+            "message": "Légende générée localement; aucun contenu n'a été publié.",
+        }
+    except (TypeError, ValueError) as exc:
+        log_error("Paramètres invalides pour la légende TikTok", "CONTENU", exception=exc)
+        return {
+            "succes": False,
+            "statut": "parametres_invalides",
+            "message": "Fournissez un match, un pronostic et trois raisons vérifiables.",
+        }
+    except Exception as exc:
+        log_error("Erreur génération légende TikTok", "CONTENU", exception=exc)
+        return {
+            "succes": False,
+            "statut": "erreur",
+            "message": "La légende n'a pas pu être générée; l’administration a été alertée.",
+        }
