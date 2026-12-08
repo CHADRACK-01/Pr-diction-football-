@@ -391,55 +391,142 @@ def envoyer_resume_email_hebdo(
 # ---------------------------------------------------------------------------
 # 81 - Notifications Silencieuses
 # ---------------------------------------------------------------------------
-def activer_notifications_silencieuses(user_id: int, active: bool) -> dict[str, Any]:
-    """Active ou désactive les notifications silencieuses pour un utilisateur.
+def activer_notifications_silencieuses(
+    user_id: int,
+    active: bool,
+    heure_envoi: int = 7,
+    fuseau: str = "Africa/Kinshasa",
+) -> dict[str, Any]:
+    """Persiste le choix de différer les notifications jusqu'à une heure locale.
 
-    Args:
-        user_id: ID de l'utilisateur.
-        active: True pour activer, False pour désactiver.
-
-    Returns:
-        Dictionnaire {succes, user_id, silencieuses}.
+    Le service d'envoi doit consulter cette préférence au moment de vider sa
+    file. Cette fonction ne prétend pas elle-même avoir envoyé ou programmé un
+    message. Les préférences sont conservées dans la table ``parametres``.
     """
     try:
-        log_info(f"Notifications silencieuses user {user_id} : {'activées' if active else 'désactivées'}", "DISTRIBUTION")
+        if isinstance(user_id, bool) or not isinstance(user_id, int) or user_id <= 0:
+            raise ValueError("Identifiant utilisateur invalide.")
+        if not isinstance(active, bool):
+            raise ValueError("active doit être un booléen.")
+        if isinstance(heure_envoi, bool) or not isinstance(heure_envoi, int) or not 0 <= heure_envoi <= 23:
+            raise ValueError("L'heure d'envoi doit être comprise entre 0 et 23.")
+        if not isinstance(fuseau, str) or len(fuseau) > 64:
+            raise ValueError("Fuseau horaire invalide.")
+        zone = ZoneInfo(fuseau)
+        from users.admin import set_parametre
+
+        cle = f"silent_notifications_user_{user_id}"
+        valeur = f"{int(active)}|{heure_envoi}|{zone.key}"
+        if not set_parametre(cle, valeur, "Préférence utilisateur de notifications silencieuses"):
+            log_error("Échec de persistance de la préférence silencieuse", "DISTRIBUTION")
+            return {"succes": False, "statut": "echec_persistance", "message": "La préférence n'a pas été enregistrée."}
+        log_info("Préférence de notification silencieuse enregistrée", "DISTRIBUTION")
         return {
             "succes": True,
             "user_id": user_id,
             "silencieuses": active,
-            "message": f"Notifications {'silencieuses activées' if active else 'normales'}",
+            "heure_envoi": heure_envoi,
+            "fuseau": zone.key,
+            "statut": "preference_enregistree",
         }
-    except Exception as e:
-        log_error("Erreur notifications silencieuses", "DISTRIBUTION", exception=e)
-        return {"succes": False, "message": str(e)}
+    except (ValueError, TypeError, KeyError) as exc:
+        log_error("Paramètres invalides pour les notifications silencieuses", "DISTRIBUTION", exception=exc)
+        return {"succes": False, "statut": "parametres_invalides", "message": "Paramètres de notification invalides."}
+    except Exception as exc:
+        log_error("Erreur de persistance des notifications silencieuses", "DISTRIBUTION", exception=exc)
+        return {"succes": False, "statut": "erreur", "message": "La préférence n'a pas pu être enregistrée; l’administration a été alertée."}
+
+
+def lire_preference_notifications_silencieuses(user_id: int) -> dict[str, Any]:
+    """Lit une préférence persistée; les erreurs échouent en mode normal (off)."""
+    try:
+        if isinstance(user_id, bool) or not isinstance(user_id, int) or user_id <= 0:
+            raise ValueError("Identifiant utilisateur invalide.")
+        from users.admin import get_parametre
+
+        valeur = get_parametre(f"silent_notifications_user_{user_id}")
+        if not valeur:
+            return {"succes": True, "active": False, "heure_envoi": 7, "fuseau": "Africa/Kinshasa"}
+        active, heure_raw, fuseau = str(valeur).split("|", 2)
+        heure = int(heure_raw)
+        zone = ZoneInfo(fuseau)
+        if active not in {"0", "1"} or not 0 <= heure <= 23:
+            raise ValueError("Préférence persistée invalide.")
+        return {"succes": True, "active": active == "1", "heure_envoi": heure, "fuseau": zone.key}
+    except Exception as exc:
+        log_error("Impossible de lire la préférence silencieuse", "DISTRIBUTION", exception=exc)
+        return {"succes": False, "active": False, "statut": "erreur", "message": "La préférence est indisponible; envoi silencieux désactivé."}
 
 
 # ---------------------------------------------------------------------------
 # 85 - Alertes Équipe Favorite Ultra-Ciblée
 # ---------------------------------------------------------------------------
-def alerte_equipe_favorite_ciblee(user_id: int, equipe: str, evenement: str) -> dict[str, Any]:
-    """Envoie une alerte ciblée sur l'équipe favorite d'un utilisateur.
+def alerte_equipe_favorite_ciblee(
+    user_id: int,
+    equipe: str,
+    evenement: str,
+    *,
+    consentement: bool = False,
+    match_id: str | int | None = None,
+    bot: Any = None,
+) -> dict[str, Any]:
+    """Envoie au plus une alerte consentie par utilisateur, équipe et match.
 
-    Args:
-        user_id: ID de l'utilisateur.
-        equipe: Nom de l'équipe favorite.
-        evenement: Événement (but, composition, blessure, etc.).
-
-    Returns:
-        Dictionnaire {succes, user_id, equipe, evenement}.
+    L'appelant fournit un bot Telegram et un identifiant stable du match. La
+    planification « une heure avant » et l'acquisition de données restent à
+    fournir par un scheduler/provider; aucun événement n'est inventé ici.
     """
     try:
-        log_info(f"Alerte équipe favorite : user {user_id}, {equipe}, {evenement}", "DISTRIBUTION")
-        return {
-            "succes": True,
-            "user_id": user_id,
-            "equipe": equipe,
-            "evenement": evenement,
-            "message": f"Alerte {equipe} : {evenement}",
-        }
-    except Exception as e:
-        log_error("Erreur alerte équipe favorite", "DISTRIBUTION", exception=e)
-        return {"succes": False, "message": str(e)}
+        if isinstance(user_id, bool) or not isinstance(user_id, int) or user_id <= 0:
+            return {"succes": False, "statut": "parametres_invalides", "message": "Identifiant utilisateur invalide."}
+        if consentement is not True:
+            return {"succes": False, "statut": "consentement_requis", "message": "Un consentement explicite est requis."}
+        if not isinstance(equipe, str) or not equipe.strip() or len(equipe) > 100:
+            return {"succes": False, "statut": "equipe_invalide", "message": "Nom d'équipe invalide."}
+        if not isinstance(evenement, str) or not evenement.strip() or len(evenement) > 500:
+            return {"succes": False, "statut": "evenement_invalide", "message": "Événement invalide."}
+        if match_id is None or not str(match_id).strip() or len(str(match_id)) > 100:
+            return {"succes": False, "statut": "match_id_requis", "message": "Un identifiant stable de match est requis."}
+        if bot is None or not callable(getattr(bot, "send_message", None)):
+            return {"succes": False, "statut": "livraison_non_configuree", "message": "Le bot Telegram et le scheduler doivent être fournis."}
+
+        from core.engagement.equipes_favorites import lister_favoris
+        favoris = lister_favoris(user_id)
+        if not any(str(item).casefold() == equipe.strip().casefold() for item in favoris):
+            return {"succes": False, "statut": "equipe_non_favorite", "message": "Cette équipe n'est pas dans vos favoris."}
+
+        from users.database.connection import get_connection
+        conn = get_connection()
+        try:
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS alertes_favorites_envoyees ("
+                "user_id INTEGER NOT NULL, match_id TEXT NOT NULL, equipe TEXT NOT NULL, "
+                "statut TEXT NOT NULL, cree_le TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+                "PRIMARY KEY (user_id, match_id, equipe))"
+            )
+            curseur = conn.execute(
+                "INSERT OR IGNORE INTO alertes_favorites_envoyees (user_id, match_id, equipe, statut) "
+                "VALUES (?, ?, ?, 'tentative')",
+                (user_id, str(match_id).strip(), equipe.strip().casefold()),
+            )
+            conn.commit()
+            if curseur.rowcount != 1:
+                return {"succes": False, "statut": "doublon", "message": "Cette alerte a déjà été traitée."}
+        finally:
+            conn.close()
+
+        from html import escape
+        texte = f"⚽ <b>{escape(equipe.strip())}</b>\n{escape(evenement.strip())}"
+        try:
+            bot.send_message(user_id, texte, parse_mode="HTML")
+        except Exception as exc:
+            log_error("Échec de livraison d'une alerte favorite", "DISTRIBUTION", extra={"user_id": user_id}, exception=exc)
+            return {"succes": False, "statut": "echec_livraison", "message": "L'alerte n'a pas pu être livrée; l’administration a été alertée."}
+        log_info("Alerte d'équipe favorite livrée", "DISTRIBUTION", extra={"user_id": user_id})
+        return {"succes": True, "statut": "envoyee", "user_id": user_id, "match_id": str(match_id)}
+    except Exception as exc:
+        log_error("Erreur pendant le traitement d'une alerte favorite", "DISTRIBUTION", exception=exc)
+        return {"succes": False, "statut": "erreur", "message": "L'alerte n'a pas pu être traitée; l’administration a été alertée."}
 
 
 # ---------------------------------------------------------------------------

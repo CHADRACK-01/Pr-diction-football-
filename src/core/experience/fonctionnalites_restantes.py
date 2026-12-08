@@ -10,12 +10,16 @@ core.utils.logs, et gère gracieusement l'absence de dépendances externes
 
 from __future__ import annotations
 
-from typing import Any
 import re
 import secrets
-from datetime import datetime, timezone, timedelta
+from datetime import timedelta, timezone
+from typing import Any
+from urllib.parse import urlsplit
 
-from core.utils.logs import log_info, log_error
+import requests
+
+from core.configuration import lire_env
+from core.utils.logs import log_error, log_info
 
 TZ_KINSHASA = timezone(timedelta(hours=1))
 
@@ -233,36 +237,96 @@ def executer_commande_vocale(texte_transcrit: str, user_id: int) -> dict[str, An
         Dictionnaire {succes, commande, action, reponse}.
     """
     try:
-        commande = texte_transcrit.strip().lower()
-        action = "inconnu"
-        reponse = "Commande non reconnue."
-
-        if "prono" in commande or "pronostic" in commande:
+        if isinstance(user_id, bool) or not isinstance(user_id, int) or user_id <= 0:
+            return {"succes": False, "statut": "parametres_invalides", "message": "Identifiant utilisateur invalide."}
+        if not isinstance(texte_transcrit, str) or not texte_transcrit.strip() or len(texte_transcrit) > 4000:
+            return {"succes": False, "statut": "transcription_invalide", "message": "Transcription vide ou trop longue."}
+        commande = " ".join(texte_transcrit.casefold().split())
+        if any(mot in commande for mot in ("prono", "pronostic", "utabiri")):
             action = "demander_pronostic"
-            reponse = "Voici les pronostics du jour disponibles."
-        elif "résultat" in commande or "score" in commande:
+        elif any(mot in commande for mot in ("résultat", "resultat", "score", "matokeo")):
             action = "consulter_resultat"
-            reponse = "Consultation des résultats en cours."
-        elif "bankroll" in commande or "capital" in commande:
+        elif any(mot in commande for mot in ("bankroll", "capital", "mtaji")):
             action = "consulter_bankroll"
-            reponse = "Affichage de votre bankroll."
-        elif "aide" in commande or "help" in commande:
+        elif any(mot in commande for mot in ("aide", "help", "msaada")):
             action = "aide"
-            reponse = "Commandes disponibles : prono, résultat, bankroll, aide."
-
-        log_info(f"Commande vocale user {user_id} : '{commande}' -> {action}", "EXPÉRIENCE")
+        else:
+            return {
+                "succes": True,
+                "user_id": user_id,
+                "action": "inconnu",
+                "statut": "commande_non_reconnue",
+                "message": "Commande vocale non reconnue; aucune action métier n'a été exécutée.",
+            }
+        log_info("Intention vocale reconnue", "EXPÉRIENCE", user_context={"user_id": user_id}, extra={"action": action})
         return {
             "succes": True,
             "user_id": user_id,
-            "commande": commande,
             "action": action,
-            "reponse": reponse,
-            "statut": "en_attente_stt",
-            "message": "Commande vocale traitée (STT requis pour l'entrée audio)",
+            "statut": "intention_reconnue",
+            "message": "La commande a été comprise; le traitement métier doit être fourni par le handler Telegram.",
         }
-    except Exception as e:
-        log_error("Erreur commande vocale", "EXPÉRIENCE", exception=e)
-        return {"succes": False, "message": str(e)}
+    except Exception as exc:
+        log_error("Erreur classification commande vocale", "EXPÉRIENCE", exception=exc)
+        return {"succes": False, "statut": "erreur", "message": "La commande vocale n'a pas pu être traitée."}
+
+
+def transcrire_et_executer_commande_vocale(
+    audio: bytes,
+    nom_fichier: str,
+    mime_type: str,
+    user_id: int,
+    langue: str = "fr",
+) -> dict[str, Any]:
+    """Transcrit un court vocal via un endpoint STT OpenAI-compatible configuré.
+
+    Variables requises : STT_API_URL (HTTPS), STT_API_KEY et STT_MODEL.
+    Le contenu audio/transcrit n'est ni journalisé ni renvoyé dans le résultat.
+    """
+    try:
+        if not isinstance(audio, bytes) or not audio or len(audio) > 20 * 1024 * 1024:
+            return {"succes": False, "statut": "audio_invalide", "message": "Fichier audio vide ou supérieur à 20 Mo."}
+        if mime_type not in {"audio/ogg", "audio/opus", "audio/mpeg", "audio/mp4", "audio/wav", "audio/x-wav", "audio/webm"}:
+            return {"succes": False, "statut": "format_non_supporte", "message": "Format audio non pris en charge."}
+        if not isinstance(nom_fichier, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", nom_fichier):
+            return {"succes": False, "statut": "nom_fichier_invalide", "message": "Nom de fichier audio invalide."}
+        if not isinstance(user_id, int) or isinstance(user_id, bool) or user_id <= 0:
+            return {"succes": False, "statut": "parametres_invalides", "message": "Identifiant utilisateur invalide."}
+        url = lire_env("STT_API_URL")
+        cle = lire_env("STT_API_KEY")
+        modele = lire_env("STT_MODEL")
+        if not url or not cle or not modele:
+            log_error("Configuration du fournisseur STT manquante", "EXPÉRIENCE")
+            return {"succes": False, "statut": "configuration_manquante", "message": "Configurer STT_API_URL, STT_API_KEY et STT_MODEL; l’administration a été alertée."}
+        parsed = urlsplit(url)
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
+            log_error("URL du fournisseur STT invalide", "EXPÉRIENCE")
+            return {"succes": False, "statut": "configuration_invalide", "message": "STT_API_URL doit être une URL HTTPS sans identifiants ni paramètres."}
+        if not isinstance(langue, str) or not re.fullmatch(r"[a-z]{2,3}(?:-[A-Z]{2})?", langue):
+            return {"succes": False, "statut": "langue_invalide", "message": "Code langue invalide."}
+        reponse = requests.post(
+            url,
+            headers={"Authorization": f"Bearer {cle}"},
+            files={"file": (nom_fichier, audio, mime_type)},
+            data={"model": modele, "language": langue.split("-")[0]},
+            timeout=30,
+            allow_redirects=False,
+        )
+        if not 200 <= reponse.status_code < 300:
+            log_error("Le fournisseur STT a refusé la transcription", "EXPÉRIENCE")
+            return {"succes": False, "statut": "echec_fournisseur", "message": "La transcription a échoué; l’administration a été alertée."}
+        contenu = reponse.json()
+        texte = contenu.get("text") if isinstance(contenu, dict) else None
+        if not isinstance(texte, str) or not texte.strip() or len(texte) > 4000:
+            log_error("Réponse STT absente ou invalide", "EXPÉRIENCE")
+            return {"succes": False, "statut": "reponse_fournisseur_invalide", "message": "Le fournisseur a retourné une transcription invalide."}
+        return executer_commande_vocale(texte, user_id)
+    except (requests.RequestException, OSError, ValueError, TypeError) as exc:
+        log_error("Erreur réseau ou réponse invalide du fournisseur STT", "EXPÉRIENCE", exception=exc)
+        return {"succes": False, "statut": "erreur", "message": "La transcription a échoué; l’administration a été alertée."}
+    except Exception as exc:
+        log_error("Erreur inattendue pendant la commande vocale", "EXPÉRIENCE", exception=exc)
+        return {"succes": False, "statut": "erreur", "message": "La commande vocale n'a pas pu être traitée."}
 
 
 # ---------------------------------------------------------------------------

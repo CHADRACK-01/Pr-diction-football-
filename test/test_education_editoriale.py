@@ -5,7 +5,7 @@ from core.feature_registry import obtenir_fonctionnalite
 def test_audit_libelles_retourne_diagnostic_structure():
     resultat = editorial.verifier_libelles()
     assert resultat["nombre_cles"] > 0
-    assert set(resultat["langues"]) == {"fr", "en", "ln"}
+    assert set(resultat["langues"]) == {"fr", "en", "ln", "sw"}
     assert isinstance(resultat["cles_manquantes"], dict)
     assert isinstance(resultat["anomalies"], list)
 

@@ -9,10 +9,11 @@ aucune dépendance externe critique par défaut.
 
 from __future__ import annotations
 
+import unicodedata
+from datetime import timedelta, timezone
 from typing import Any
-from datetime import datetime, timezone, timedelta
 
-from core.utils.logs import log_info, log_error
+from core.utils.logs import log_error, log_info
 
 TZ_KINSHASA = timezone(timedelta(hours=1))
 
@@ -64,12 +65,18 @@ def activer_mode_swahili(user_id: int) -> dict[str, Any]:
         Dictionnaire {succes, user_id, langue}.
     """
     try:
-        log_info(f"Mode Swahili activé pour user {user_id}", "EXPÉRIENCE")
+        if isinstance(user_id, bool) or not isinstance(user_id, int) or user_id <= 0:
+            return {"succes": False, "statut": "user_id_invalide", "message": "Identifiant utilisateur invalide."}
+        from users.account_base import set_langue
+
+        if not set_langue(user_id, "sw"):
+            return {"succes": False, "statut": "echec_persistance", "message": "La langue n'a pas pu être enregistrée."}
+        log_info("Préférence Kiswahili enregistrée", "EXPÉRIENCE", user_context={"user_id": user_id})
         return {
             "succes": True,
             "user_id": user_id,
             "langue": "sw",
-            "message": "Lugha ya Kiswahili imesaidikwa",
+            "message": "Lugha imebadilishwa kuwa Kiswahili",
         }
     except Exception as e:
         log_error("Erreur mode Swahili", "EXPÉRIENCE", exception=e)
@@ -108,29 +115,60 @@ def traiter_commande_vocale(texte_transcrit: str, user_id: int) -> dict[str, Any
 # ---------------------------------------------------------------------------
 # 84 - Recherche par Emoji
 # ---------------------------------------------------------------------------
+def _normaliser_recherche_equipe(texte: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", texte.casefold())
+    return " ".join("".join(c for c in decomposed if not unicodedata.combining(c)).split())
+
+
 def recherche_par_emoji(emoji: str, catalogue_matchs: list[dict[str, Any]]) -> dict[str, Any]:
-    """Recherche des matchs par emoji associé.
+    """Recherche un match avec un emoji et, optionnellement, un nom d'équipe.
 
-    Args:
-        emoji: Emoji de recherche (ex: ⚽, 🔥, 💪).
-        catalogue_matchs: Liste des matchs disponibles.
-
-    Returns:
-        Dictionnaire {succes, resultats, emoji}.
+    ``⚽ TP Mazembe`` filtre les équipes du catalogue, sans exiger un champ
+    ``emojis`` absent du schéma. Les autres emojis exigent une association
+    explicite dans ce champ.
     """
     try:
-        resultats = [m for m in catalogue_matchs if emoji in str(m.get("emojis", ""))]
-        log_info(f"Recherche emoji {emoji} : {len(resultats)} résultat(s)", "EXPÉRIENCE")
+        if not isinstance(emoji, str) or not emoji.strip() or len(emoji) > 100:
+            raise ValueError("Requête emoji invalide.")
+        if not isinstance(catalogue_matchs, list) or len(catalogue_matchs) > 5000:
+            raise ValueError("Le catalogue doit contenir au plus 5000 matchs.")
+        texte = emoji.strip()
+        symbole = next((item for item in ("⚽", "🔥", "💪", "🏆", "🚑") if item in texte), None)
+        if symbole is None:
+            return {"succes": False, "statut": "emoji_non_pris_en_charge", "message": "Emoji non pris en charge."}
+        equipe_query = _normaliser_recherche_equipe(texte.replace(symbole, ""))
+        resultats = []
+        for match in catalogue_matchs:
+            if not isinstance(match, dict):
+                continue
+            equipes = [match.get(k, "") for k in ("home", "away", "home_team", "away_team", "equipe_dom", "equipe_ext")]
+            noms = [_normaliser_recherche_equipe(nom) for nom in equipes if isinstance(nom, str)]
+            if equipe_query:
+                correspond = any(equipe_query in nom for nom in noms)
+            else:
+                marqueurs = match.get("emojis", "")
+                correspond = symbole in marqueurs if isinstance(marqueurs, str) else (
+                    isinstance(marqueurs, list) and symbole in marqueurs
+                )
+                if symbole == "⚽" and not marqueurs:
+                    correspond = True
+            if correspond:
+                resultats.append(match)
+        log_info("Recherche locale par emoji effectuée", "EXPÉRIENCE", extra={"resultats": len(resultats)})
         return {
             "succes": True,
-            "emoji": emoji,
+            "emoji": symbole,
+            "equipe": texte.replace(symbole, "").strip() or None,
             "resultats": resultats,
             "total": len(resultats),
             "message": f"{len(resultats)} match(s) trouvé(s)",
         }
-    except Exception as e:
-        log_error("Erreur recherche emoji", "EXPÉRIENCE", exception=e)
-        return {"succes": False, "message": str(e)}
+    except (TypeError, ValueError) as exc:
+        log_error("Requête invalide pour la recherche emoji", "EXPÉRIENCE", exception=exc)
+        return {"succes": False, "statut": "parametres_invalides", "message": "La requête de recherche est invalide."}
+    except Exception as exc:
+        log_error("Erreur recherche emoji", "EXPÉRIENCE", exception=exc)
+        return {"succes": False, "statut": "erreur", "message": "La recherche par emoji a échoué."}
 
 
 # ---------------------------------------------------------------------------

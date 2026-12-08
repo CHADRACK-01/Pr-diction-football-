@@ -42,7 +42,7 @@ _DEPENDANCES_ENV: dict[str, tuple[tuple[str, ...], ...]] = {
     "cotes_bookmakers": (("ODDS_API_KEY",),),
     "meteo_openweather": (("OPENWEATHER_API_KEY",),),
     "tts": (("TTS_API_KEY",),),
-    "stt": (("STT_API_KEY",),),
+    "stt": (("STT_API_URL", "STT_API_KEY", "STT_MODEL"),),
     "telegram": (("TELEGRAM_TOKEN",),),
     "google_calendar": (
         ("GOOGLE_CALENDAR_CREDENTIALS",),

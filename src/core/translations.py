@@ -1,6 +1,6 @@
 # core/translations.py
 """
-Traductions FR / EN / Lingala.
+Traductions FR / EN / Lingala / Kiswahili.
 - Clé manquante : log_warning explicite (plus de retour de la clé brute silencieux)
 - Variables manquantes : log_warning détaillé
 """
@@ -11,6 +11,7 @@ LANGUES_DISPONIBLES = {
     "fr": "Français",
     "en": "English",
     "ln": "Lingala",
+    "sw": "Kiswahili",
 }
 
 TEXTES = {
@@ -196,6 +197,41 @@ TEXTES = {
         "btn_parrainage": "🤝 Bosangisi",
         "btn_coupons": "🎟️ Ba coupons",
         "btn_top_affiches": "🏆 Affiches ya malamu",
+    },
+    "sw": {
+        "welcome": "Msaidizi PRO\n\nKaribu {nom}!\n\nHali: {statut}\nUtabiri: {compteur}/{limite}\n\nMechi zilizochambuliwa: {nb_matchs}\nUsahihi: {precision}%\n\nChagua huduma:",
+        "fallback": "Sijaelewa ombi lako.\n\nTumia vitufe vya menyu hapa chini.",
+        "banni": "🚫 Huwezi kutumia roboti hii.",
+        "aide": "📖 MSAADA\n\nAmri:\n/start: Menyu kuu\n/langue: Badilisha lugha\n/notif_on: Washa arifa\n/notif_off: Zima arifa\n/myid: Kitambulisho chako",
+        "demande_affiche": "Andika mechi:\n\nTimu ya nyumbani vs Timu ya ugenini\n\nMfano: TP Mazembe vs Vita Club",
+        "limite_atteinte": "⚠️ Kikomo cha siku kimefikiwa ({limite}).\n\nJiunge na Premium kwa utabiri zaidi.",
+        "modele_chargement": "Inapakia modeli...",
+        "modele_charge": "Modeli imepakiwa!\nMechi {nb_matchs} | Usahihi: {precision}%",
+        "erreur_equipe": "Hitilafu: {erreur}\n\nJaribu tena kwa majina ya timu.",
+        "stats_ia": "📊 TAKWIMU ZA AI\n\nMechi: {nb_matchs}\nUsahihi: {precision}%",
+        "historique_vide": "📜 Bado hakuna historia ya utabiri.",
+        "historique_titre": "📜 Utabiri wako 5 wa hivi karibuni\n\n",
+        "premium_actif": "💎 Tayari una Premium!",
+        "notifs_titre": "🔔 ARIFA\n\nChagua namna ya kupokea arifa:",
+        "notifs_activees": "✅ Arifa zimewashwa",
+        "notifs_desactivees": "❌ Arifa zimezimwa",
+        "bouton_activer": "Washa",
+        "bouton_desactiver": "Zima",
+        "choix_langue": "🌍 Chagua lugha yako:",
+        "langue_changee": "✅ Lugha imebadilishwa kuwa Kiswahili",
+        "titre_matchs_jour": "📅 MECHI ZA LEO - {date}",
+        "aucun_match_jour": "📅 Hakuna mechi leo ({date}).",
+        "tip_matchs_jour": "Chagua '⚽ Utabiri' kwa maelezo zaidi.",
+        "coupons_titre": "🎟️ KUPONI ZA LEO",
+        "aucun_coupon": "🎟️ Hakuna kuponi leo.",
+        "btn_pronostic": "⚽ Utabiri",
+        "btn_historique": "📜 Historia",
+        "btn_stats": "📊 Takwimu",
+        "btn_notifs": "🔔 Arifa",
+        "btn_premium": "💎 Premium",
+        "btn_langue": "🌍 Lugha",
+        "btn_matchs_jour": "📅 Mechi za leo",
+        "btn_coupons": "🎟️ Kuponi",
     },
 }
 
