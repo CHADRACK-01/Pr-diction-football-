@@ -409,10 +409,10 @@ FEATURE_IMPL: dict[str, dict[str, Any]] = {
     },
     "89": {
         "impl_module": "core.betting.outils_paris",
-        "impl_function": "detecter_piège",
+        "impl_function": "detecter_match_truque_suspect",
         "dependances_externes": [],
         "statut_impl": "complete",
-        "note": "Détecteur de match truqué suspect.",
+        "note": "Analyse des variations de cotes, volumes et niveau de compétition fournis; signale des anomalies sans conclure à un trucage.",
     },
     "1": {
         "impl_module": "core.administration.alertes_live",
@@ -618,11 +618,11 @@ FEATURE_IMPL: dict[str, dict[str, Any]] = {
         "note": "Tactique entraîneur.",
     },
     "87": {
-        "impl_module": "core.betting.bookmakers",
-        "impl_function": "get_cotes_match",
+        "impl_module": "core.betting.outils_paris",
+        "impl_function": "evaluer_graphique_evolution_cotes",
         "dependances_externes": ["cotes_bookmakers"],
         "statut_impl": "partielle",
-        "note": "Lecture des cotes bookmaker; historique 24h local non conservé.",
+        "note": "Génère un graphique à partir d'observations horodatées fournies; le stockage local et la collecte historique fournisseur restent à relier.",
     },
     "6": {
         "impl_module": "core.betting.value_bet",
@@ -685,7 +685,7 @@ FEATURE_IMPL: dict[str, dict[str, Any]] = {
         "impl_function": "activer_mode_nuit",
         "dependances_externes": [],
         "statut_impl": "complete",
-        "note": "Mode nuit / économie data.",
+        "note": "Préférences persistées en base; le formateur produit un message texte de 2048 octets UTF-8 maximum.",
     },
     "12": {
         "impl_module": "core.engagement.outils_engagement",
@@ -3457,14 +3457,14 @@ FEATURE_IMPL: dict[str, dict[str, Any]] = {
         "impl_function": "sync_match_calendrier_google",
         "dependances_externes": ["google_calendar"],
         "statut_impl": "partielle",
-        "note": "Sync match vers Google Calendar, credentials requis.",
+        "note": "Insertion Google Calendar réelle via OAuth; jeton d'accès et calendrier sont configurés par variables d'environnement; autorisation individuelle à relier.",
     },
     "90": {
         "impl_module": "core.experience.fonctionnalites_restantes",
         "impl_function": "activer_mode_expert",
         "dependances_externes": [],
-        "statut_impl": "complete",
-        "note": "Mode expert débloquable après 30 jours d'ancienneté.",
+        "statut_impl": "partielle",
+        "note": "Vérifie un abonnement Premium actif et sa date de début; l'ancienneté historique inconnue ne débloque pas le mode; le branchement des gardes xG/Elo/Monte Carlo reste à relier.",
     },
     "671": {
         "impl_module": "core.education.aide",

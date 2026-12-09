@@ -8,16 +8,15 @@ Gestion de base des comptes utilisateurs.
 
 from datetime import datetime, timedelta
 
+from core.utils.logs import log_error, log_info, log_warning
 from users.database import (
+    DatabaseError,
     db_execute,
     db_fetchall,
     db_fetchone,
     db_fetchone_dict_strict,
     db_fetchone_strict,
-    DatabaseError,
 )
-from core.utils.logs import log_info, log_error, log_warning
-
 
 # =========================================================
 # PARSING DE DATES ROBUSTE
@@ -109,13 +108,18 @@ def _lire_info_strict(user_id):
     avant une écriture.
     """
     row = db_fetchone_strict(
-        "SELECT status, date_expiration, first_name FROM utilisateurs WHERE user_id = ?",
+        "SELECT status, date_expiration, first_name, premium_depuis FROM utilisateurs WHERE user_id = ?",
         params=[user_id],
         db_context={"table": "utilisateurs", "operation": "read_strict"},
     )
     if row is None:
         return None
-    return {"status": row[0] or "free", "date_expiration": row[1], "first_name": row[2]}
+    return {
+        "status": row[0] or "free",
+        "date_expiration": row[1],
+        "first_name": row[2],
+        "premium_depuis": row[3],
+    }
 
 
 # =========================================================
@@ -213,6 +217,15 @@ def ajouter_jours_premium(user_id, jours):
         """
         UPDATE utilisateurs
         SET status = 'premium',
+            premium_depuis = CASE
+                WHEN status = 'premium'
+                     AND date_expiration IS NOT NULL
+                     AND datetime(date_expiration) IS NOT NULL
+                     AND datetime(date_expiration) > datetime(?)
+                     AND premium_depuis IS NOT NULL
+                THEN premium_depuis
+                ELSE ?
+            END,
             date_expiration = datetime(
                 CASE
                     WHEN status = 'premium'
@@ -226,7 +239,7 @@ def ajouter_jours_premium(user_id, jours):
             )
         WHERE user_id = ?
         """,
-        params=[maintenant_str, maintenant_str, modifier, user_id],
+        params=[maintenant_str, maintenant_str, maintenant_str, maintenant_str, modifier, user_id],
         db_context={"table": "utilisateurs", "operation": "add_premium"},
     )
 
@@ -292,7 +305,17 @@ def set_premium(user_id, date_expiration):
     rowcount = db_execute(
         """
         UPDATE utilisateurs
-        SET status = 'premium', date_expiration = ?
+        SET status = 'premium',
+            premium_depuis = CASE
+                WHEN status = 'premium'
+                     AND date_expiration IS NOT NULL
+                     AND datetime(date_expiration) IS NOT NULL
+                     AND datetime(date_expiration) > datetime('now')
+                     AND premium_depuis IS NOT NULL
+                THEN premium_depuis
+                ELSE datetime('now')
+            END,
+            date_expiration = ?
         WHERE user_id = ?
         """,
         params=[date_expiration, user_id],
@@ -368,7 +391,7 @@ def expirer_premiums():
     bascules = 0
     for user_id, expiration_lue in expires:
         rowcount = db_execute(
-            "UPDATE utilisateurs SET status = 'free' "
+            "UPDATE utilisateurs SET status = 'free', premium_depuis = NULL "
             "WHERE user_id = ? AND status = 'premium' AND date_expiration IS ?",
             params=[user_id, expiration_lue],
             db_context={"table": "utilisateurs", "operation": "expire_premium"},
@@ -432,3 +455,42 @@ def set_langue(user_id, langue):
         db_context={"table": "utilisateurs", "operation": "set_langue"},
     )
     return rowcount is not None and rowcount > 0
+
+
+def set_preference_mode_nuit(user_id, mode_nuit, economie_data=True):
+    """Enregistre les options de rendu compact par utilisateur."""
+    if (
+        isinstance(user_id, bool)
+        or not isinstance(user_id, int)
+        or user_id <= 0
+        or not isinstance(mode_nuit, bool)
+        or not isinstance(economie_data, bool)
+    ):
+        return False
+    rowcount = db_execute(
+        """
+        INSERT INTO preferences_utilisateur (user_id, mode_nuit, economie_data)
+        VALUES (?, ?, ?)
+        ON CONFLICT(user_id) DO UPDATE SET
+            mode_nuit = excluded.mode_nuit,
+            economie_data = excluded.economie_data,
+            modifie_le = CURRENT_TIMESTAMP
+        """,
+        params=[user_id, int(mode_nuit), int(economie_data)],
+        db_context={"table": "preferences_utilisateur", "operation": "set_mode_nuit"},
+    )
+    return rowcount is not None and rowcount > 0
+
+
+def get_preference_mode_nuit(user_id):
+    """Retourne les préférences mode nuit, avec valeurs par défaut prudentes."""
+    if isinstance(user_id, bool) or not isinstance(user_id, int) or user_id <= 0:
+        return {"mode_nuit": False, "economie_data": False}
+    row = db_fetchone(
+        "SELECT mode_nuit, economie_data FROM preferences_utilisateur WHERE user_id = ?",
+        params=[user_id],
+        db_context={"table": "preferences_utilisateur", "operation": "get_mode_nuit"},
+    )
+    if not row:
+        return {"mode_nuit": False, "economie_data": False}
+    return {"mode_nuit": bool(row[0]), "economie_data": bool(row[1])}

@@ -9,6 +9,9 @@ Conformément à la section 12 du référentiel REGLES_ET_METHODES.
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+
 from core.experience.fonctionnalites_restantes import (
     activer_mode_expert,
     calculer_elo_live,
@@ -166,20 +169,52 @@ class TestExecuterCommandeVocale:
 
 
 # ---------------------------------------------------------------------------
-# 86 - Sync Calendrier Google (partielle, credentials requis)
+# 86 - Sync Calendrier Google (partielle, OAuth requis)
 # ---------------------------------------------------------------------------
 
 class TestSyncMatchCalendrierGoogle:
-    def test_succes(self):
+    def test_configuration_absente_echoue_sans_simuler_de_succes(self, monkeypatch):
+        monkeypatch.delenv("GOOGLE_CALENDAR_ACCESS_TOKEN", raising=False)
+        monkeypatch.delenv("GOOGLE_CALENDAR_ID", raising=False)
         r = sync_match_calendrier_google(100, "TP Mazembe vs Vita", "2024-01-15T15:00:00")
-        assert r["succes"] is True
-        assert r["evenement_id"].startswith("GCAL-")
-        assert r["match_id"] == 100
-        assert r["statut"] == "en_attente_credentials_google"
+        assert r["succes"] is False
+        assert r["statut"] == "configuration_manquante"
 
-    def test_avec_calendrier_id(self):
+    def test_cree_un_vrai_evenement_via_l_api(self, monkeypatch):
+        monkeypatch.setenv("GOOGLE_CALENDAR_ACCESS_TOKEN", "secret-test")
+        monkeypatch.setenv("GOOGLE_CALENDAR_ID", "calendar@example.org")
+        appel = {}
+
+        def fake_post(url, **kwargs):
+            appel.update(url=url, **kwargs)
+            return SimpleNamespace(status_code=200, json=lambda: {"id": "event-123"})
+
+        monkeypatch.setattr("core.experience.fonctionnalites_restantes.requests.post", fake_post)
+        r = sync_match_calendrier_google(100, "TP Mazembe vs Vita", "2026-12-10T15:00:00")
+        assert r["succes"] is True
+        assert r["evenement_id"] == "event-123"
+        assert r["match_id"] == 100
+        assert r["statut"] == "synchronise"
+        assert appel["headers"]["Authorization"] == "Bearer secret-test"
+        assert appel["allow_redirects"] is False
+        assert "secret-test" not in str(r)
+
+    def test_avec_calendrier_id(self, monkeypatch):
+        monkeypatch.setenv("GOOGLE_CALENDAR_ACCESS_TOKEN", "secret-test")
+        monkeypatch.setenv("GOOGLE_CALENDAR_ID", "cal_123")
+        monkeypatch.setattr(
+            "core.experience.fonctionnalites_restantes.requests.post",
+            lambda *args, **kwargs: SimpleNamespace(status_code=200, json=lambda: {"id": "event-456"}),
+        )
         r = sync_match_calendrier_google(100, "Match", "2024-01-15", calendrier_id="cal_123")
         assert r["calendrier_id"] == "cal_123"
+        assert r["statut"] == "synchronise"
+
+    def test_refuse_un_calendrier_different_de_la_configuration(self, monkeypatch):
+        monkeypatch.setenv("GOOGLE_CALENDAR_ACCESS_TOKEN", "secret-test")
+        monkeypatch.setenv("GOOGLE_CALENDAR_ID", "cal_123")
+        r = sync_match_calendrier_google(100, "Match", "2024-01-15", calendrier_id="autre_calendrier")
+        assert r["statut"] == "calendrier_non_autorise"
 
 
 # ---------------------------------------------------------------------------
@@ -187,17 +222,38 @@ class TestSyncMatchCalendrierGoogle:
 # ---------------------------------------------------------------------------
 
 class TestActiverModeExpert:
-    def test_debloque_anciennete_suffisante(self):
-        r = activer_mode_expert(1, jours_anciennete=30)
+    def test_debloque_apres_30_jours_premium_actifs(self, monkeypatch):
+        maintenant = datetime.now()
+        monkeypatch.setattr("users.account_base.get_user_info", lambda _: {
+            "status": "premium",
+            "date_expiration": (maintenant + timedelta(days=10)).strftime("%Y-%m-%d %H:%M:%S"),
+            "premium_depuis": (maintenant - timedelta(days=30)).strftime("%Y-%m-%d %H:%M:%S"),
+        })
+        r = activer_mode_expert(1)
         assert r["succes"] is True
         assert r["debloque"] is True
         assert r["mode_expert"] is True
+        assert r["modules_debloques"] == ["xG", "Elo", "Monte Carlo"]
 
-    def test_pas_debloque_anciennete_insuffisante(self):
-        r = activer_mode_expert(2, jours_anciennete=10)
+    def test_pas_debloque_avant_30_jours(self, monkeypatch):
+        maintenant = datetime.now()
+        monkeypatch.setattr("users.account_base.get_user_info", lambda _: {
+            "status": "premium",
+            "date_expiration": (maintenant + timedelta(days=10)).strftime("%Y-%m-%d %H:%M:%S"),
+            "premium_depuis": (maintenant - timedelta(days=10)).strftime("%Y-%m-%d %H:%M:%S"),
+        })
+        r = activer_mode_expert(2)
         assert r["succes"] is True
         assert r["debloque"] is False
         assert r["mode_expert"] is False
+
+    def test_n_ouvre_pas_si_l_abonnement_est_inactif(self, monkeypatch):
+        monkeypatch.setattr("users.account_base.get_user_info", lambda _: {
+            "status": "free", "date_expiration": None, "premium_depuis": None,
+        })
+        r = activer_mode_expert(3)
+        assert r["statut"] == "abonnement_inactif"
+        assert r["debloque"] is False
 
 
 # ---------------------------------------------------------------------------

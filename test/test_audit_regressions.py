@@ -221,7 +221,7 @@ def test_credit_premium_concurrent_n_ajoute_les_jours_qu_une_fois(monkeypatch, t
     db_path = tmp_path / "credits.sqlite"
     with sqlite3.connect(db_path) as setup:
         setup.execute(
-            "CREATE TABLE utilisateurs (user_id INTEGER PRIMARY KEY, status TEXT, date_expiration TEXT)"
+            "CREATE TABLE utilisateurs (user_id INTEGER PRIMARY KEY, status TEXT, date_expiration TEXT, premium_depuis TEXT)"
         )
         setup.execute("INSERT INTO utilisateurs (user_id, status) VALUES (42, 'free')")
         setup.execute(

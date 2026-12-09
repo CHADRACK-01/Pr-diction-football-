@@ -104,6 +104,15 @@ def crediter_premium(reference, user_id, jours, source="inconnue"):
             """
             UPDATE utilisateurs
             SET status = 'premium',
+                premium_depuis = CASE
+                    WHEN status = 'premium'
+                         AND date_expiration IS NOT NULL
+                         AND datetime(date_expiration) IS NOT NULL
+                         AND datetime(date_expiration) > datetime(?)
+                         AND premium_depuis IS NOT NULL
+                    THEN premium_depuis
+                    ELSE ?
+                END,
                 date_expiration = datetime(
                     CASE
                         WHEN status = 'premium'
@@ -117,7 +126,7 @@ def crediter_premium(reference, user_id, jours, source="inconnue"):
                 )
             WHERE user_id = ?
             """,
-            (maintenant, maintenant, f"+{jours} days", user_id),
+            (maintenant, maintenant, maintenant, maintenant, f"+{jours} days", user_id),
         )
         if mise_a_jour.rowcount == 0:
             conn.rollback()

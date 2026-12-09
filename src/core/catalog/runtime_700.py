@@ -44,10 +44,7 @@ _DEPENDANCES_ENV: dict[str, tuple[tuple[str, ...], ...]] = {
     "tts": (("TTS_API_KEY",),),
     "stt": (("STT_API_URL", "STT_API_KEY", "STT_MODEL"),),
     "telegram": (("TELEGRAM_TOKEN",),),
-    "google_calendar": (
-        ("GOOGLE_CALENDAR_CREDENTIALS",),
-        ("GOOGLE_CALENDAR_API_KEY",),
-    ),
+    "google_calendar": (("GOOGLE_CALENDAR_ACCESS_TOKEN", "GOOGLE_CALENDAR_ID"),),
 }
 
 _TRUE_VALUES = frozenset({"1", "true", "yes", "on"})

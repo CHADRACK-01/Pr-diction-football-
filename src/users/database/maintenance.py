@@ -1,6 +1,7 @@
 """Inspection et nettoyage de la base de données."""
 
 from core.utils.logs import log_error, log_info, log_warning
+from users.database.connection import get_connection
 from users.database.queries import db_execute, db_fetchone
 
 
@@ -91,12 +92,6 @@ def nettoyer_paiements_anciens(jours: int = 90) -> int:
         return 0
     log_info(f"{rowcount} paiements de plus de {jours}j supprimés.", "DATABASE")
     return rowcount
-
-
-# =========================================================
-# INITIALISATION DES TABLES (déplacé depuis users/db.py)
-# =========================================================
-from datetime import datetime
 
 
 def _creer_table(conn, nom, sql):
@@ -203,10 +198,6 @@ def _assurer_schema_catalogue(conn):
     _ajouter_colonnes_manquantes(conn, "fonctionnalites_actives", colonnes_features)
 
 
-from users.database.connection import get_connection
-
-
-
 def initialiser_tables():
     """Crée toutes les tables de l'application si elles n'existent pas."""
     log_info("Début de l'initialisation des tables...", "DATABASE")
@@ -224,6 +215,7 @@ def initialiser_tables():
                     status TEXT DEFAULT 'free',
                     date_inscription TEXT DEFAULT CURRENT_TIMESTAMP,
                     date_expiration TEXT,
+                    premium_depuis TEXT,
                     notifications_actives INTEGER DEFAULT 1,
                     langue TEXT DEFAULT 'fr',
                     parrain_id INTEGER,
@@ -235,6 +227,14 @@ def initialiser_tables():
                     user_id INTEGER PRIMARY KEY,
                     version TEXT NOT NULL,
                     accepte INTEGER NOT NULL CHECK (accepte IN (0, 1)),
+                    modifie_le TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+            """,
+            "preferences_utilisateur": """
+                CREATE TABLE IF NOT EXISTS preferences_utilisateur (
+                    user_id INTEGER PRIMARY KEY,
+                    mode_nuit INTEGER NOT NULL DEFAULT 0 CHECK (mode_nuit IN (0, 1)),
+                    economie_data INTEGER NOT NULL DEFAULT 0 CHECK (economie_data IN (0, 1)),
                     modifie_le TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )
             """,
@@ -388,6 +388,8 @@ def initialiser_tables():
 
         for nom, sql in tables.items():
             _creer_table(conn, nom, sql)
+
+        _ajouter_colonnes_manquantes(conn, "utilisateurs", {"premium_depuis": "TEXT"})
 
         colonnes_matchs = {
             "hs": "INTEGER", "as_shots": "INTEGER",

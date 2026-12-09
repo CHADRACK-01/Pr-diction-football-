@@ -175,38 +175,45 @@ def recherche_par_emoji(emoji: str, catalogue_matchs: list[dict[str, Any]]) -> d
 # 86 - Sync Calendrier Google
 # ---------------------------------------------------------------------------
 def sync_calendrier_google(match_id: int, titre: str, date_match: str) -> dict[str, Any]:
-    """Synchronise un match vers Google Calendar.
+    """Compatibilité historique vers le client Google Calendar réel."""
+    from core.experience.fonctionnalites_restantes import sync_match_calendrier_google
 
-    Args:
-        match_id: ID du match.
-        titre: Titre de l'événement.
-        date_match: Date du match (ISO).
-
-    Returns:
-        Dictionnaire {succes, match_id, evenement_id, statut}.
-    """
-    try:
-        import secrets
-        evenement_id = f"GCAL-{secrets.token_hex(4).upper()}"
-        log_info(f"Sync Google Calendar : match {match_id} -> {evenement_id}", "EXPÉRIENCE")
-        return {
-            "succes": True,
-            "match_id": match_id,
-            "evenement_id": evenement_id,
-            "titre": titre,
-            "date_match": date_match,
-            "statut": "en_attente_credentials_google",
-            "message": "Requiert credentials Google Calendar",
-        }
-    except Exception as e:
-        log_error("Erreur sync Google Calendar", "EXPÉRIENCE", exception=e)
-        return {"succes": False, "message": str(e)}
+    return sync_match_calendrier_google(match_id, titre, date_match)
 
 
 # ---------------------------------------------------------------------------
 # 88 - Mode Nuit / Économie Data
 # ---------------------------------------------------------------------------
-def activer_mode_nuit(user_id: int, economie_data: bool = True) -> dict[str, Any]:
+def formater_message_mode_nuit(message: str, limite_octets: int = 2048) -> dict[str, Any]:
+    """Compacte un texte et garantit une taille UTF-8 maximale de 2 Kio."""
+    try:
+        if not isinstance(message, str) or len(message) > 100_000:
+            return {"succes": False, "statut": "message_invalide", "message": "Le texte fourni est invalide ou trop long."}
+        if isinstance(limite_octets, bool) or not isinstance(limite_octets, int) or not 1 <= limite_octets <= 2048:
+            return {"succes": False, "statut": "limite_invalide", "message": "La limite doit être comprise entre 1 et 2048 octets."}
+        nettoye = "".join(
+            caractere for caractere in message
+            if caractere in "\n\t" or ord(caractere) >= 32 and ord(caractere) != 127
+        )
+        texte = "\n".join(" ".join(ligne.split()) for ligne in nettoye.splitlines()).strip()
+        brut = texte.encode("utf-8")
+        tronque = len(brut) > limite_octets
+        if tronque:
+            suffixe = "…"
+            contenu = brut[: max(0, limite_octets - len(suffixe.encode("utf-8")))].decode("utf-8", errors="ignore")
+            texte = contenu + suffixe if limite_octets >= 3 else brut[:limite_octets].decode("utf-8", errors="ignore")
+        return {"succes": True, "texte": texte, "octets_utf8": len(texte.encode("utf-8")), "tronque": tronque}
+    except Exception as exc:
+        log_error("Erreur de formatage mode nuit", "EXPÉRIENCE", exception=exc)
+        return {"succes": False, "statut": "erreur", "message": "Le texte n'a pas pu être compacté."}
+
+
+def activer_mode_nuit(
+    user_id: int,
+    economie_data: bool = True,
+    actif: bool = True,
+    message: str | None = None,
+) -> dict[str, Any]:
     """Active le mode nuit et/ou économie de données.
 
     Args:
@@ -217,14 +224,30 @@ def activer_mode_nuit(user_id: int, economie_data: bool = True) -> dict[str, Any
         Dictionnaire {succes, user_id, mode_nuit, economie_data}.
     """
     try:
-        log_info(f"Mode nuit user {user_id} : activé, économie data={economie_data}", "EXPÉRIENCE")
+        if isinstance(user_id, bool) or not isinstance(user_id, int) or user_id <= 0:
+            return {"succes": False, "statut": "parametres_invalides", "message": "Identifiant utilisateur invalide."}
+        if not isinstance(economie_data, bool) or not isinstance(actif, bool):
+            return {"succes": False, "statut": "parametres_invalides", "message": "Les options doivent être booléennes."}
+        texte_compact = None
+        if message is not None:
+            texte_compact = formater_message_mode_nuit(message)
+            if not texte_compact["succes"]:
+                return texte_compact
+        from users.account_base import set_preference_mode_nuit
+
+        if not set_preference_mode_nuit(user_id, actif, economie_data):
+            log_error("Échec de persistance des préférences mode nuit", "EXPÉRIENCE", user_context={"user_id": user_id})
+            return {"succes": False, "statut": "echec_persistance", "message": "La préférence n'a pas pu être enregistrée; l’administration a été alertée."}
+        log_info("Préférences mode nuit enregistrées", "EXPÉRIENCE", user_context={"user_id": user_id})
         return {
             "succes": True,
             "user_id": user_id,
-            "mode_nuit": True,
+            "mode_nuit": actif,
             "economie_data": economie_data,
-            "message": "Mode nuit activé",
+            "message_compact": texte_compact["texte"] if texte_compact else None,
+            "octets_utf8": texte_compact["octets_utf8"] if texte_compact else None,
+            "message": "Mode nuit activé" if actif else "Mode nuit désactivé",
         }
-    except Exception as e:
-        log_error("Erreur mode nuit", "EXPÉRIENCE", exception=e)
-        return {"succes": False, "message": str(e)}
+    except Exception as exc:
+        log_error("Erreur mode nuit", "EXPÉRIENCE", exception=exc)
+        return {"succes": False, "statut": "erreur", "message": "La préférence mode nuit n'a pas pu être enregistrée."}

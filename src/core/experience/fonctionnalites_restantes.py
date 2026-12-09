@@ -12,9 +12,9 @@ from __future__ import annotations
 
 import re
 import secrets
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import requests
 
@@ -334,62 +334,137 @@ def transcrire_et_executer_commande_vocale(
 # ---------------------------------------------------------------------------
 def sync_match_calendrier_google(match_id: int, titre: str, date_match: str,
                                  calendrier_id: str | None = None) -> dict[str, Any]:
-    """Synchronise un match vers Google Calendar.
+    """Ajoute réellement le match à un calendrier Google configuré.
 
-    Args:
-        match_id: ID du match.
-        titre: Titre de l'événement.
-        date_match: Date du match (ISO).
-        calendrier_id: ID du calendrier Google (optionnel).
-
-    Returns:
-        Dictionnaire {succes, evenement_id, statut}.
+    Variables requises : GOOGLE_CALENDAR_ACCESS_TOKEN et
+    GOOGLE_CALENDAR_ID (ou ``calendrier_id``). Le jeton doit autoriser
+    l'écriture dans le calendrier cible. Une date sans heure crée un
+    événement d'une journée; une date-heure reçoit une durée de deux heures.
     """
     try:
-        evenement_id = f"GCAL-{secrets.token_hex(4).upper()}"
-        log_info(f"Sync Google Calendar : match {match_id} -> {evenement_id}", "EXPÉRIENCE")
+        if isinstance(match_id, bool) or not isinstance(match_id, int) or match_id <= 0:
+            return {"succes": False, "statut": "parametres_invalides", "message": "Identifiant de match invalide."}
+        if not isinstance(titre, str) or not titre.strip() or len(titre.strip()) > 200:
+            return {"succes": False, "statut": "parametres_invalides", "message": "Titre invalide."}
+        if not isinstance(date_match, str) or len(date_match) > 40:
+            return {"succes": False, "statut": "parametres_invalides", "message": "Date de match invalide."}
+
+        jeton = lire_env("GOOGLE_CALENDAR_ACCESS_TOKEN")
+        calendrier_configure = lire_env("GOOGLE_CALENDAR_ID")
+        if calendrier_id is not None and (
+            not isinstance(calendrier_id, str)
+            or len(calendrier_id) > 255
+            or not calendrier_configure
+            or calendrier_id != calendrier_configure
+        ):
+            return {"succes": False, "statut": "calendrier_non_autorise", "message": "Utilisez uniquement le calendrier Google configuré."}
+        calendrier = calendrier_configure
+        if not jeton or not calendrier:
+            log_error("Configuration Google Calendar manquante", "EXPÉRIENCE")
+            return {
+                "succes": False,
+                "statut": "configuration_manquante",
+                "message": "Configurer GOOGLE_CALENDAR_ACCESS_TOKEN et GOOGLE_CALENDAR_ID; l’administration a été alertée.",
+            }
+
+        try:
+            dt = datetime.fromisoformat(date_match.strip().replace("Z", "+00:00"))
+        except ValueError:
+            return {"succes": False, "statut": "date_invalide", "message": "La date doit être au format ISO 8601."}
+
+        if len(date_match.strip()) == 10:
+            debut = {"date": dt.date().isoformat()}
+            fin = {"date": (dt.date() + timedelta(days=1)).isoformat()}
+        else:
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=TZ_KINSHASA)
+            debut = {"dateTime": dt.isoformat()}
+            fin = {"dateTime": (dt + timedelta(hours=2)).isoformat()}
+
+        url = "https://www.googleapis.com/calendar/v3/calendars/" + quote(calendrier, safe="") + "/events"
+        response = requests.post(
+            url,
+            headers={"Authorization": f"Bearer {jeton}"},
+            json={
+                "summary": titre.strip(),
+                "description": f"Match #{match_id}",
+                "start": debut,
+                "end": fin,
+            },
+            timeout=15,
+            allow_redirects=False,
+        )
+        if not 200 <= response.status_code < 300:
+            log_error("Google Calendar a refusé la création d’événement", "EXPÉRIENCE", extra={"status_code": response.status_code})
+            return {"succes": False, "statut": "echec_fournisseur", "message": "La synchronisation Google Calendar a échoué; l’administration a été alertée."}
+        payload = response.json()
+        evenement_id = payload.get("id") if isinstance(payload, dict) else None
+        if not isinstance(evenement_id, str) or not evenement_id:
+            log_error("Réponse Google Calendar sans identifiant d’événement", "EXPÉRIENCE")
+            return {"succes": False, "statut": "reponse_fournisseur_invalide", "message": "Google Calendar a retourné une réponse invalide."}
+
+        log_info(f"Match {match_id} ajouté à Google Calendar", "EXPÉRIENCE")
         return {
             "succes": True,
             "match_id": match_id,
             "evenement_id": evenement_id,
-            "titre": titre,
-            "date_match": date_match,
-            "calendrier_id": calendrier_id,
-            "statut": "en_attente_credentials_google",
-            "message": "Événement programmé (credentials Google requis)",
+            "calendrier_id": calendrier,
+            "statut": "synchronise",
+            "message": "Événement ajouté à Google Calendar.",
         }
-    except Exception as e:
-        log_error("Erreur sync Google Calendar", "EXPÉRIENCE", exception=e)
-        return {"succes": False, "message": str(e)}
+    except (requests.RequestException, OSError, ValueError, TypeError) as exc:
+        log_error("Erreur réseau ou données invalides Google Calendar", "EXPÉRIENCE", exception=exc)
+        return {"succes": False, "statut": "erreur", "message": "La synchronisation Google Calendar a échoué; l’administration a été alertée."}
+    except Exception as exc:
+        log_error("Erreur inattendue Google Calendar", "EXPÉRIENCE", exception=exc)
+        return {"succes": False, "statut": "erreur", "message": "La synchronisation Google Calendar a échoué."}
 
 
 # ---------------------------------------------------------------------------
 # 90 - Mode Expert Débloquable
 # -------------------------------------------------------------------------==
-def activer_mode_expert(user_id: int, jours_anciennete: int = 0) -> dict[str, Any]:
-    """Active le mode expert débloquable pour un utilisateur.
-
-    Args:
-        user_id: ID de l'utilisateur.
-        jours_anciennete: Nombre de jours d'ancienneté.
-
-    Returns:
-        Dictionnaire {succes, user_id, mode_expert, debloque}.
-    """
+def activer_mode_expert(user_id: int) -> dict[str, Any]:
+    """Détermine l'éligibilité à partir de l'abonnement enregistré en base."""
     try:
+        if isinstance(user_id, bool) or not isinstance(user_id, int) or user_id <= 0:
+            return {"succes": False, "statut": "parametres_invalides", "message": "Identifiant utilisateur invalide."}
+        from users.account_base import _parser_date, get_user_info
+
+        utilisateur = get_user_info(user_id)
+        if not utilisateur:
+            return {"succes": False, "statut": "utilisateur_introuvable", "message": "Utilisateur introuvable."}
+        maintenant = datetime.now()
+        debut = _parser_date(utilisateur.get("premium_depuis"))
+        expiration = _parser_date(utilisateur.get("date_expiration"))
+        premium_actif = utilisateur.get("status") == "premium" and expiration and expiration > maintenant
+        if not premium_actif:
+            return {"succes": True, "user_id": user_id, "jours_anciennete": 0, "mode_expert": False,
+                    "debloque": False, "modules_debloques": [], "statut": "abonnement_inactif",
+                    "message": "Un abonnement Premium actif est requis."}
+        if debut is None or debut > maintenant:
+            log_error("Date de début Premium absente ou future; mode expert laissé verrouillé", "ABONNEMENT",
+                      user_context={"user_id": user_id})
+            return {"succes": False, "user_id": user_id, "mode_expert": False, "debloque": False,
+                    "modules_debloques": [], "statut": "anciennete_indisponible",
+                    "message": "La date de début d’abonnement n’est pas disponible; l’administration a été alertée."}
+        jours_anciennete = (maintenant - debut).days
         debloque = jours_anciennete >= 30
-        log_info(f"Mode expert user {user_id} : anciennete={jours_anciennete}j, debloque={debloque}", "ABONNEMENT")
+        modules = ["xG", "Elo", "Monte Carlo"] if debloque else []
+        log_info(f"Éligibilité mode expert vérifiée pour {user_id}", "ABONNEMENT",
+                 user_context={"user_id": user_id}, extra={"jours_anciennete": jours_anciennete, "debloque": debloque})
         return {
             "succes": True,
             "user_id": user_id,
             "jours_anciennete": jours_anciennete,
             "mode_expert": debloque,
             "debloque": debloque,
-            "message": "Mode expert débloqué" if debloque else "30 jours d'anciennete requis",
+            "modules_debloques": modules,
+            "statut": "debloque" if debloque else "anciennete_insuffisante",
+            "message": "Mode expert débloqué" if debloque else "30 jours d’abonnement actif sont requis.",
         }
-    except Exception as e:
-        log_error("Erreur mode expert", "ABONNEMENT", exception=e)
-        return {"succes": False, "message": str(e)}
+    except Exception as exc:
+        log_error("Erreur pendant la vérification du mode expert", "ABONNEMENT", exception=exc)
+        return {"succes": False, "statut": "erreur", "message": "La vérification du mode expert a échoué; l’administration a été alertée."}
 
 
 # ---------------------------------------------------------------------------

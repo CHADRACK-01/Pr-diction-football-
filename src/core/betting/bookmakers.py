@@ -5,11 +5,13 @@ Utilise l'API The Odds API pour récupérer les vraies cotes.
 """
 
 import os
-import requests
-from datetime import datetime, timedelta
-from core.utils.logs import log_info, log_warning, log_error
+import re
+from datetime import datetime
 
-ODDS_API_KEY = os.environ.get("ODDS_API_KEY", "")
+import requests
+
+from core.utils.logs import log_error, log_info
+
 BASE_URL = "https://api.the-odds-api.com/v4"
 
 # Cache simple (en mémoire) pour éviter d'épuiser le quota
@@ -41,13 +43,24 @@ def rechercher_cotes(sport="soccer_epl", region="eu", bookmakers="betwinner,onex
     - region : 'eu' pour l'Europe
     - bookmakers : liste séparée par des virgules
     """
-    if not ODDS_API_KEY:
-        log_warning("Clé ODDS_API_KEY manquante.", "BOOKMAKERS")
+    api_key = os.environ.get("ODDS_API_KEY", "").strip()
+    if not api_key:
+        log_error("Configuration ODDS_API_KEY manquante", "BOOKMAKERS")
+        return []
+    if (
+        not isinstance(sport, str)
+        or not re.fullmatch(r"[a-z0-9_]{1,60}", sport)
+        or not isinstance(region, str)
+        or region not in {"us", "uk", "eu", "au"}
+        or not isinstance(bookmakers, str)
+        or not re.fullmatch(r"[a-z0-9_,.-]{1,200}", bookmakers)
+    ):
+        log_error("Paramètres de requête The Odds API invalides", "BOOKMAKERS")
         return []
 
     url = f"{BASE_URL}/sports/{sport}/odds/"
     params = {
-        "apiKey": ODDS_API_KEY,
+        "apiKey": api_key,
         "regions": region,
         "markets": "h2h",
         "bookmakers": bookmakers,
@@ -58,14 +71,23 @@ def rechercher_cotes(sport="soccer_epl", region="eu", bookmakers="betwinner,onex
         res = requests.get(url, params=params, timeout=15)
         
         if res.status_code != 200:
-            log_warning(f"The Odds API a échoué (code {res.status_code})", "BOOKMAKERS")
+            log_error("The Odds API a refusé la requête", "BOOKMAKERS", extra={"status_code": res.status_code})
             return []
 
         data = res.json()
+        if not isinstance(data, list) or any(not isinstance(match, dict) for match in data):
+            log_error("Réponse invalide The Odds API", "BOOKMAKERS", extra={"type": "format_json"})
+            return []
         return data
 
-    except Exception as e:
-        log_error("Erreur appel The Odds API", "BOOKMAKERS", exception=e)
+    except requests.RequestException as exc:
+        log_error("Erreur réseau The Odds API", "BOOKMAKERS", extra={"type": type(exc).__name__})
+        return []
+    except (ValueError, TypeError) as exc:
+        log_error("Réponse invalide The Odds API", "BOOKMAKERS", extra={"type": type(exc).__name__})
+        return []
+    except Exception as exc:
+        log_error("Erreur inattendue The Odds API", "BOOKMAKERS", extra={"type": type(exc).__name__})
         return []
 
 def get_cotes_match(home_team, away_team, sport="soccer_epl"):
@@ -117,32 +139,32 @@ def formater_comparateur_bookmakers(home_team, away_team, resultats):
     if not resultats:
         return "❌ Aucune cote disponible pour ce match."
 
-    texte = f"💰 <b>COMPARATEUR DE BOOKMAKERS</b>\n"
-    texte += f"━━━━━━━━━━━━━━━━━━━━\n\n"
+    texte = "💰 <b>COMPARATEUR DE BOOKMAKERS</b>\n"
+    texte += "━━━━━━━━━━━━━━━━━━━━\n\n"
     texte += f"🏟️ {home_team} vs {away_team}\n\n"
 
-    best_home = max(resultats, key=lambda x: x["cote_home"] if isinstance(x["cote_home"], (int, float)) else 0)
-    best_draw = max(resultats, key=lambda x: x["cote_draw"] if isinstance(x["cote_draw"], (int, float)) else 0)
-    best_away = max(resultats, key=lambda x: x["cote_away"] if isinstance(x["cote_away"], (int, float)) else 0)
+    best_home = max(resultats, key=lambda x: x["cote_home"] if isinstance(x["cote_home"], int | float) else 0)
+    best_draw = max(resultats, key=lambda x: x["cote_draw"] if isinstance(x["cote_draw"], int | float) else 0)
+    best_away = max(resultats, key=lambda x: x["cote_away"] if isinstance(x["cote_away"], int | float) else 0)
 
     texte += f"🏠 <b>{home_team} gagne</b>\n"
     for r in resultats:
         emoji = "🏆" if r == best_home else "  "
         texte += f"{emoji} {r['bookmaker']} : {r['cote_home']}\n"
-    texte += f"\n"
+    texte += "\n"
 
-    texte += f"➖ <b>Match nul</b>\n"
+    texte += "➖ <b>Match nul</b>\n"
     for r in resultats:
         emoji = "🏆" if r == best_draw else "  "
         texte += f"{emoji} {r['bookmaker']} : {r['cote_draw']}\n"
-    texte += f"\n"
+    texte += "\n"
 
     texte += f"✈️ <b>{away_team} gagne</b>\n"
     for r in resultats:
         emoji = "🏆" if r == best_away else "  "
         texte += f"{emoji} {r['bookmaker']} : {r['cote_away']}\n"
 
-    texte += f"\n━━━━━━━━━━━━━━━━━━━━\n"
-    texte += f"💡 <i>🏆 = Meilleure cote du marché.</i>\n"
+    texte += "\n━━━━━━━━━━━━━━━━━━━━\n"
+    texte += "💡 <i>🏆 = Meilleure cote du marché.</i>\n"
 
     return texte
