@@ -28,8 +28,10 @@ def predire_match(home_input, away_input, competition="default", cotes_book=None
     )
 
 
-def sauvegarder_historique(home_team, away_team, competition,
-                           p_h, p_d, p_a, best_i, best_j):
+def sauvegarder_historique(
+    home_team, away_team, competition, p_h, p_d, p_a, best_i, best_j,
+    user_id=None, envoye=False,
+):
     """
     Sauvegarde un pronostic dans resultats_pronostics.
     - `date_match` = date Kinshasa
@@ -48,11 +50,19 @@ def sauvegarder_historique(home_team, away_team, competition,
         """
         INSERT INTO resultats_pronostics
         (date_match, home_team, away_team, competition, pronostic_reco,
-         score_predit, score_reel, est_gagnant, tentatives_verification)
-        VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, 0)
+         score_predit, score_reel, est_gagnant, tentatives_verification, user_id, envoye_le)
+        VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, 0,
+                CASE WHEN ? IS NOT NULL AND EXISTS (
+                    SELECT 1 FROM consentements_utilisateur
+                    WHERE user_id = ? AND accepte = 1 AND version = 'v1'
+                ) THEN ? ELSE NULL END,
+                CASE WHEN ? = 1 AND ? IS NOT NULL AND EXISTS (
+                    SELECT 1 FROM consentements_utilisateur
+                    WHERE user_id = ? AND accepte = 1 AND version = 'v1'
+                ) THEN CURRENT_TIMESTAMP ELSE NULL END)
         """,
-        params=[date_match, home_team, away_team, competition,
-                meilleure, score_predit],
+        params=[date_match, home_team, away_team, competition, meilleure, score_predit,
+                user_id, user_id, user_id, int(envoye is True), user_id, user_id],
         db_context={"table": "resultats_pronostics", "operation": "insert"},
     )
 

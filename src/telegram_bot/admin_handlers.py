@@ -42,6 +42,172 @@ def _contexte(message):
 
 def enregistrer_admin_handlers(bot):
 
+    def _admin_requis(message):
+        if est_administrateur(message.from_user.id):
+            return True
+        bot.reply_to(message, "Accès réservé aux administrateurs.")
+        return False
+
+    def _texte_telegram(texte, limite=3800):
+        donnees = str(texte).encode("utf-8")
+        if len(donnees) <= limite:
+            return donnees.decode("utf-8")
+        return donnees[:limite - 3].decode("utf-8", "ignore") + "…"
+
+    @bot.message_handler(commands=["dashboard_admin"])
+    def cmd_dashboard_admin(message):
+        if not _admin_requis(message):
+            return
+        from core.administration.dashboard_admin import dashboard_admin_temps_reel
+
+        donnees = dashboard_admin_temps_reel(message.from_user.id)
+        if donnees.get("succes") is not True:
+            bot.reply_to(message, donnees.get("message", "Dashboard indisponible"))
+            return
+        utilisateurs = donnees["utilisateurs"]
+        paiements = donnees["paiements_du_jour"]
+        bot.reply_to(
+            message,
+            _texte_telegram(
+                "📊 Dashboard admin\n"
+                f"Utilisateurs actifs (5 min) : {utilisateurs['en_ligne']}\n"
+                f"Utilisateurs : {utilisateurs['total']} (Premium actifs : {utilisateurs['premium']})\n"
+                f"Pronostics envoyés aujourd'hui : {donnees['pronostics_du_jour']['envoyes']}\n"
+                f"Paiements validés aujourd'hui : {paiements['total']}"
+            ),
+        )
+
+    @bot.message_handler(commands=["utilisateurs_statut"])
+    def cmd_utilisateurs_statut(message):
+        if not _admin_requis(message):
+            return
+        parties = (message.text or "").split()
+        if len(parties) not in {2, 3}:
+            bot.reply_to(message, "Usage : /utilisateurs_statut gratuit|premium|expire|bloque|vip|revendeur [limite]")
+            return
+        limite = 20
+        try:
+            if len(parties) == 3:
+                limite = int(parties[2])
+        except ValueError:
+            bot.reply_to(message, "La limite doit être un entier de 1 à 100.")
+            return
+        from core.administration.utilisateurs import gestion_utilisateurs_statut
+
+        resultat = gestion_utilisateurs_statut(
+            statut=parties[1], administrateur_id=message.from_user.id, limite=limite
+        )
+        if resultat.get("succes") is not True:
+            bot.reply_to(message, resultat.get("message", "Filtre indisponible"))
+            return
+        lignes = [f"{u['user_id']} | @{u.get('username') or '—'} | {u.get('first_name') or '—'}" for u in resultat["utilisateurs"]]
+        bot.reply_to(message, _texte_telegram(f"{resultat['message']}\n" + ("\n".join(lignes) or "Aucun résultat")))
+
+    @bot.message_handler(commands=["rechercher_utilisateur"])
+    def cmd_rechercher_utilisateur(message):
+        if not _admin_requis(message):
+            return
+        parties = (message.text or "").split(maxsplit=1)
+        if len(parties) != 2:
+            bot.reply_to(message, "Usage : /rechercher_utilisateur ID|@username|nom|numéro")
+            return
+        from core.administration.admin_outils import rechercher_utilisateur
+
+        resultat = rechercher_utilisateur(parties[1], administrateur_id=message.from_user.id)
+        if resultat.get("succes") is not True:
+            bot.reply_to(message, resultat.get("message", "Recherche indisponible"))
+            return
+        lignes = [f"Résultats : {resultat['total']}"]
+        for utilisateur in resultat["utilisateurs"]:
+            historique = utilisateur["historique"]
+            lignes.append(
+                f"ID {utilisateur['user_id']} | @{utilisateur.get('username') or '—'} | "
+                f"{utilisateur.get('first_name') or '—'} | {utilisateur.get('status') or 'free'}\n"
+                f"Paiements : {len(historique['paiements'])} | Pronostics liés : {len(historique['pronostics'])} | "
+                f"Crédits Premium : {len(historique['credits_premium'])}"
+            )
+            for prono in historique["pronostics"][:10]:
+                lignes.append(
+                    f"  {prono.get('date_match')}: {prono.get('home_team')} - {prono.get('away_team')} "
+                    f"({prono.get('pronostic_reco')})"
+                )
+        bot.reply_to(message, _texte_telegram("\n".join(lignes)))
+
+    @bot.message_handler(commands=["bannir_utilisateur"])
+    def cmd_bannir_utilisateur(message):
+        if not _admin_requis(message):
+            return
+        parties = (message.text or "").split(maxsplit=3)
+        if len(parties) != 4:
+            bot.reply_to(message, "Usage : /bannir_utilisateur ID 1|7|permanent raison")
+            return
+        try:
+            cible = int(parties[1])
+            duree = None if parties[2].lower() == "permanent" else int(parties[2])
+        except ValueError:
+            bot.reply_to(message, "ID et durée invalides.")
+            return
+        from core.administration.admin_outils import bannir_utilisateur
+
+        resultat = bannir_utilisateur(cible, parties[3], message.from_user.id, duree)
+        bot.reply_to(message, resultat.get("message", "Bannissement impossible"))
+
+    @bot.message_handler(commands=["debannir_utilisateur"])
+    def cmd_debannir_utilisateur(message):
+        if not _admin_requis(message):
+            return
+        parties = (message.text or "").split()
+        if len(parties) != 2 or not parties[1].isdecimal():
+            bot.reply_to(message, "Usage : /debannir_utilisateur ID")
+            return
+        from core.administration.admin_outils import debannir_utilisateur
+
+        resultat = debannir_utilisateur(int(parties[1]), message.from_user.id)
+        bot.reply_to(message, resultat.get("message", "Débannissement impossible"))
+
+    @bot.message_handler(commands=["offrir_premium"])
+    def cmd_offrir_premium(message):
+        if not _admin_requis(message):
+            return
+        parties = (message.text or "").split()
+        if len(parties) not in {2, 3}:
+            bot.reply_to(message, "Usage : /offrir_premium ID|@username [jours, défaut 7]")
+            return
+        jours = 7
+        try:
+            if len(parties) == 3:
+                jours = int(parties[2])
+        except ValueError:
+            bot.reply_to(message, "La durée doit être un entier.")
+            return
+        if parties[1].isdecimal():
+            cible = int(parties[1])
+        else:
+            from core.administration.admin_outils import rechercher_utilisateur
+
+            recherche = rechercher_utilisateur(parties[1], limite=20, administrateur_id=message.from_user.id)
+            if recherche.get("succes") is not True:
+                bot.reply_to(message, recherche.get("message", "Recherche impossible"))
+                return
+            terme = parties[1].lstrip("@").lower()
+            exacts = [
+                u for u in recherche["utilisateurs"]
+                if str(u.get("username") or "").lower() == terme
+            ]
+            if len(exacts) != 1:
+                bot.reply_to(message, "Username introuvable ou ambigu; utilise l’identifiant numérique.")
+                return
+            cible = exacts[0]["user_id"]
+        from core.administration.admin_outils import offrir_premium_manuellement
+
+        resultat = offrir_premium_manuellement(
+            cible,
+            jours=jours,
+            administrateur_id=message.from_user.id,
+            reference=f"telegram:{message.chat.id}:{message.message_id}",
+        )
+        bot.reply_to(message, resultat.get("message", "Attribution impossible"))
+
     # =========================================================
     # OUVERTURE DU PANNEAU (Bouton 👑 Panneau Admin et /admin)
     # =========================================================

@@ -289,7 +289,15 @@ def initialiser_tables():
                 CREATE TABLE IF NOT EXISTS bannis (
                     user_id INTEGER PRIMARY KEY,
                     raison TEXT,
-                    banni_le TEXT DEFAULT CURRENT_TIMESTAMP
+                    banni_le TEXT DEFAULT CURRENT_TIMESTAMP,
+                    expire_le TEXT,
+                    admin_id INTEGER
+                )
+            """,
+            "activite_utilisateur": """
+                CREATE TABLE IF NOT EXISTS activite_utilisateur (
+                    user_id INTEGER PRIMARY KEY,
+                    derniere_activite TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )
             """,
             "logs_admin": """
@@ -336,6 +344,8 @@ def initialiser_tables():
                     score_reel TEXT,
                     est_gagnant INTEGER,
                     tentatives_verification INTEGER DEFAULT 0,
+                    user_id INTEGER,
+                    envoye_le TEXT,
                     date_creation TEXT DEFAULT CURRENT_TIMESTAMP
                 )
             """,
@@ -390,6 +400,7 @@ def initialiser_tables():
             _creer_table(conn, nom, sql)
 
         _ajouter_colonnes_manquantes(conn, "utilisateurs", {"premium_depuis": "TEXT"})
+        _ajouter_colonnes_manquantes(conn, "bannis", {"expire_le": "TEXT", "admin_id": "INTEGER"})
 
         colonnes_matchs = {
             "hs": "INTEGER", "as_shots": "INTEGER",
@@ -407,6 +418,8 @@ def initialiser_tables():
             "competition": "TEXT",
             "score_predit": "TEXT",
             "tentatives_verification": "INTEGER DEFAULT 0",
+            "user_id": "INTEGER",
+            "envoye_le": "TEXT",
         }
         _ajouter_colonnes_manquantes(conn, "resultats_pronostics", colonnes_resultats)
 

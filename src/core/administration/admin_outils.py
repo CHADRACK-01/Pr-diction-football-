@@ -17,107 +17,260 @@ import io
 import json
 import os
 import tempfile
+import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from threading import RLock
 from typing import Any
 
 from core.utils.logs import log_error, log_info
+from users.database import get_connection
 
 TZ_KINSHASA = timezone(timedelta(hours=1))
 _FAQ_LOCK = RLock()
 _FAQ_PATH = Path(__file__).resolve().parents[3] / "data" / "faq_dynamique.json"
 
 
+def _est_admin(administrateur_id: int | None) -> bool:
+    if isinstance(administrateur_id, bool) or not isinstance(administrateur_id, int) or administrateur_id <= 0:
+        return False
+    try:
+        from users.admin import est_administrateur
+
+        return bool(est_administrateur(administrateur_id))
+    except Exception:
+        return False
+
+
 # ---------------------------------------------------------------------------
 # 93 - Recherche Utilisateur
 # ---------------------------------------------------------------------------
-def rechercher_utilisateur(query: str, limite: int = 10) -> dict[str, Any]:
-    """Recherche un utilisateur par ID, nom ou username.
+def rechercher_utilisateur(
+    query: str, limite: int = 10, administrateur_id: int | None = None
+) -> dict[str, Any]:
+    """Recherche par ID, nom, username ou numéro si le schéma le stocke.
 
-    Args:
-        query: Terme de recherche (ID ou nom partiel).
-        limite: Nombre max de résultats.
-
-    Returns:
-        Dictionnaire {succes, utilisateurs, total}.
+    Pour chaque résultat, renvoie les historiques de paiement et de pronostics
+    reliés à l'identifiant utilisateur; les pronostics anciens restent globaux.
     """
+    if not _est_admin(administrateur_id):
+        return {"succes": False, "message": "Accès réservé aux administrateurs", "utilisateurs": [], "total": 0}
+    if not isinstance(query, str) or not query.strip() or len(query.strip()) > 128:
+        return {"succes": False, "message": "Recherche invalide", "utilisateurs": [], "total": 0}
+    if isinstance(limite, bool) or not isinstance(limite, int) or not 1 <= limite <= 20:
+        return {"succes": False, "message": "Limite invalide (1 à 20)", "utilisateurs": [], "total": 0}
+
+    terme = query.strip().lstrip("@").strip()
+    if not terme:
+        return {"succes": False, "message": "Recherche invalide", "utilisateurs": [], "total": 0}
+    escaped = terme.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    conn = None
     try:
-        from users.account_base import lister_utilisateurs
-        tous = lister_utilisateurs() or []
-        q = query.strip().lower()
-        resultats = [
-            u for u in tous
-            if q in str(u.get("user_id", "")).lower()
-            or q in str(u.get("nom", "")).lower()
-            or q in str(u.get("username", "")).lower()
-        ][:limite]
-        log_info(f"Recherche utilisateur : '{query}' -> {len(resultats)} résultat(s)", "ADMINISTRATION")
-        return {
-            "succes": True,
-            "utilisateurs": resultats,
-            "total": len(resultats),
-            "message": f"{len(resultats)} utilisateur(s) trouvé(s)",
-        }
-    except Exception as e:
-        log_error("Erreur recherche utilisateur", "ADMINISTRATION", exception=e)
-        return {"succes": False, "message": str(e), "utilisateurs": [], "total": 0}
+        conn = get_connection()
+        colonnes_utilisateurs = {row[1] for row in conn.execute("PRAGMA table_info(utilisateurs)").fetchall()}
+        recherches = ["lower(COALESCE(username, '')) LIKE ? ESCAPE '\\'", "lower(COALESCE(first_name, '')) LIKE ? ESCAPE '\\'"]
+        params: list[Any] = [f"%{escaped}%", f"%{escaped}%"]
+        numero_colonne = next(
+            (nom for nom in ("phone_number", "numero_telephone", "telephone", "numero") if nom in colonnes_utilisateurs),
+            None,
+        )
+        if numero_colonne:
+            recherches.append(f"CAST(COALESCE({numero_colonne}, '') AS TEXT) LIKE ? ESCAPE '\\'")
+            params.append(f"%{escaped}%")
+        where = " OR ".join(recherches)
+        if terme.isdecimal():
+            where = "user_id = ? OR " + where
+            params.insert(0, int(terme))
+        lignes = conn.execute(
+            f"""SELECT user_id, username, first_name, status, date_inscription, date_expiration
+                FROM utilisateurs WHERE {where}
+                ORDER BY CASE WHEN user_id = ? THEN 0 ELSE 1 END, date_inscription DESC
+                LIMIT ?""",
+            (*params, int(terme) if terme.isdecimal() else -1, limite),
+        ).fetchall()
+        colonnes = ("user_id", "username", "first_name", "status", "date_inscription", "date_expiration")
+        resultats = []
+        for ligne in lignes:
+            utilisateur = dict(zip(colonnes, ligne, strict=True))
+            uid = utilisateur["user_id"]
+            utilisateur["historique"] = {"paiements": [], "pronostics": [], "credits_premium": [], "bannissement": None}
+            utilisateur["historique"]["paiements"] = [
+                dict(zip(("id", "abonnement", "montant", "statut", "date_demande", "date_validation"), row, strict=True))
+                for row in conn.execute(
+                    """SELECT id, abonnement, montant, statut, date_demande, date_validation
+                       FROM paiements_attente WHERE user_id = ? ORDER BY id DESC LIMIT 50""", (uid,)
+                ).fetchall()
+            ]
+            colonnes_pronos = {row[1] for row in conn.execute("PRAGMA table_info(resultats_pronostics)").fetchall()}
+            if "user_id" in colonnes_pronos:
+                utilisateur["historique"]["pronostics"] = [
+                    dict(zip(("id", "date_match", "home_team", "away_team", "competition", "pronostic_reco", "score_predit", "score_reel", "est_gagnant", "envoye_le"), row, strict=True))
+                    for row in conn.execute(
+                        """SELECT id, date_match, home_team, away_team, competition, pronostic_reco,
+                                  score_predit, score_reel, est_gagnant, envoye_le
+                           FROM resultats_pronostics WHERE user_id = ? ORDER BY id DESC LIMIT 50""", (uid,)
+                    ).fetchall()
+                ]
+            tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+            if "credits_premium" in tables:
+                utilisateur["historique"]["credits_premium"] = [
+                    dict(zip(("reference", "jours", "source", "date_creation", "statut"), row, strict=True))
+                    for row in conn.execute(
+                        """SELECT reference, jours, source, date_creation, statut FROM credits_premium
+                           WHERE user_id = ? ORDER BY date_creation DESC LIMIT 50""", (uid,)
+                    ).fetchall()
+                ]
+            ban = conn.execute(
+                "SELECT raison, banni_le, expire_le FROM bannis WHERE user_id = ?", (uid,)
+            ).fetchone()
+            if ban:
+                utilisateur["historique"]["bannissement"] = dict(zip(("raison", "banni_le", "expire_le"), ban, strict=True))
+            resultats.append(utilisateur)
+        log_info(
+            "Recherche utilisateur administrateur exécutée",
+            "ADMINISTRATION",
+            extra={"admin_id": administrateur_id, "resultats": len(resultats)},
+        )
+        return {"succes": True, "utilisateurs": resultats, "total": len(resultats), "message": f"{len(resultats)} utilisateur(s) trouvé(s)"}
+    except Exception as exc:
+        log_error("Erreur recherche utilisateur", "ADMINISTRATION", exception=exc)
+        return {"succes": False, "message": "Recherche temporairement indisponible", "utilisateurs": [], "total": 0}
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 # ---------------------------------------------------------------------------
 # 94 - Bannir / Débannir en 1 Clic
 # ---------------------------------------------------------------------------
-def bannir_utilisateur(user_id: int, raison: str = "", administrateur_id: int | None = None) -> dict[str, Any]:
-    """Bannit un utilisateur.
-
-    Args:
-        user_id: ID de l'utilisateur à bannir.
-        raison: Raison du bannissement.
-        administrateur_id: ID de l'admin qui exécute l'action.
-
-    Returns:
-        Dictionnaire {succes, message}.
-    """
+def bannir_utilisateur(
+    user_id: int,
+    raison: str,
+    administrateur_id: int | None = None,
+    duree_jours: int | None = 1,
+) -> dict[str, Any]:
+    """Bannit 1 jour, 7 jours ou définitivement et journalise l'action atomiquement."""
+    if not _est_admin(administrateur_id):
+        return {"succes": False, "message": "Accès réservé aux administrateurs"}
+    if isinstance(user_id, bool) or not isinstance(user_id, int) or user_id <= 0 or user_id == administrateur_id:
+        return {"succes": False, "message": "Identifiant cible invalide"}
+    if not isinstance(raison, str) or not raison.strip() or len(raison.strip()) > 500:
+        return {"succes": False, "message": "Une raison (1 à 500 caractères) est requise"}
+    if isinstance(duree_jours, bool) or duree_jours not in (1, 7, None):
+        return {"succes": False, "message": "Durée autorisée : 1 jour, 7 jours ou définitive"}
+    conn = None
     try:
-        from users.account_base import bannir_utilisateur as _bannir
-        _bannir(user_id, raison=raison)
-        log_info(f"Utilisateur {user_id} banni. Raison: {raison}", "ADMINISTRATION",
-                 extra={"user_id": user_id, "raison": raison, "admin": administrateur_id})
-        return {
-            "succes": True,
-            "message": f"Utilisateur {user_id} banni avec succès.",
-            "user_id": user_id,
-            "action": "bannir",
-        }
-    except Exception as e:
-        log_error("Erreur bannissement", "ADMINISTRATION", exception=e)
-        return {"succes": False, "message": str(e)}
+        from users.admin import est_administrateur
+
+        if est_administrateur(user_id):
+            return {"succes": False, "message": "Le compte administrateur ne peut pas être banni par cette action"}
+        conn = get_connection()
+        conn.execute("BEGIN")
+        if not conn.execute("SELECT 1 FROM utilisateurs WHERE user_id = ?", (user_id,)).fetchone():
+            conn.rollback()
+            return {"succes": False, "message": "Utilisateur introuvable"}
+        expiration = (
+            (datetime.now(timezone.utc) + timedelta(days=duree_jours)).strftime("%Y-%m-%d %H:%M:%S")
+            if duree_jours is not None else None
+        )
+        conn.execute(
+            """INSERT INTO bannis (user_id, raison, banni_le, expire_le, admin_id)
+               VALUES (?, ?, CURRENT_TIMESTAMP, ?, ?)
+               ON CONFLICT(user_id) DO UPDATE SET raison=excluded.raison,
+                 banni_le=CURRENT_TIMESTAMP, expire_le=excluded.expire_le, admin_id=excluded.admin_id""",
+            (user_id, raison.strip(), expiration, administrateur_id),
+        )
+        conn.execute(
+            "INSERT INTO logs_admin (admin_id, action, details) VALUES (?, 'ban_utilisateur', ?)",
+            (administrateur_id, f"cible={user_id}; duree_jours={duree_jours}; raison={raison.strip()[:300]}"),
+        )
+        conn.commit()
+        log_info("Bannissement admin enregistré", "ADMINISTRATION", extra={"user_id": user_id, "admin_id": administrateur_id})
+        return {"succes": True, "message": f"Utilisateur {user_id} banni", "user_id": user_id, "action": "bannir", "expire_le": expiration}
+    except Exception as exc:
+        if conn is not None:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        log_error("Erreur bannissement", "ADMINISTRATION", exception=exc)
+        return {"succes": False, "message": "Bannissement impossible"}
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 def debannir_utilisateur(user_id: int, administrateur_id: int | None = None) -> dict[str, Any]:
-    """Débannit un utilisateur.
-
-    Args:
-        user_id: ID de l'utilisateur à débannir.
-        administrateur_id: ID de l'admin qui exécute l'action.
-
-    Returns:
-        Dictionnaire {succes, message}.
-    """
+    """Supprime un bannissement et écrit l'audit dans la même transaction."""
+    if not _est_admin(administrateur_id):
+        return {"succes": False, "message": "Accès réservé aux administrateurs"}
+    if isinstance(user_id, bool) or not isinstance(user_id, int) or user_id <= 0:
+        return {"succes": False, "message": "Identifiant cible invalide"}
+    conn = None
     try:
-        from users.account_base import debannir_utilisateur as _debannir
-        _debannir(user_id)
-        log_info(f"Utilisateur {user_id} débanni.", "ADMINISTRATION",
-                 extra={"user_id": user_id, "admin": administrateur_id})
-        return {
-            "succes": True,
-            "message": f"Utilisateur {user_id} débanni avec succès.",
-            "user_id": user_id,
-            "action": "debannir",
-        }
-    except Exception as e:
-        log_error("Erreur débannissement", "ADMINISTRATION", exception=e)
-        return {"succes": False, "message": str(e)}
+        conn = get_connection()
+        conn.execute("BEGIN")
+        curseur = conn.execute("DELETE FROM bannis WHERE user_id = ?", (user_id,))
+        if curseur.rowcount == 0:
+            conn.rollback()
+            return {"succes": False, "message": "Aucun bannissement à retirer"}
+        conn.execute(
+            "INSERT INTO logs_admin (admin_id, action, details) VALUES (?, 'deban_utilisateur', ?)",
+            (administrateur_id, f"cible={user_id}"),
+        )
+        conn.commit()
+        log_info("Débannissement admin enregistré", "ADMINISTRATION", extra={"user_id": user_id, "admin_id": administrateur_id})
+        return {"succes": True, "message": f"Utilisateur {user_id} débanni", "user_id": user_id, "action": "debannir"}
+    except Exception as exc:
+        if conn is not None:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        log_error("Erreur débannissement", "ADMINISTRATION", exception=exc)
+        return {"succes": False, "message": "Débannissement impossible"}
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def offrir_premium_manuellement(
+    user_id: int,
+    jours: int = 7,
+    administrateur_id: int | None = None,
+    reference: str | None = None,
+) -> dict[str, Any]:
+    """Crédite Premium de façon idempotente, avec une référence Telegram stable."""
+    if not _est_admin(administrateur_id):
+        return {"succes": False, "message": "Accès réservé aux administrateurs"}
+    if isinstance(user_id, bool) or not isinstance(user_id, int) or user_id <= 0:
+        return {"succes": False, "message": "Identifiant utilisateur invalide"}
+    if isinstance(jours, bool) or not isinstance(jours, int) or not 1 <= jours <= 365:
+        return {"succes": False, "message": "La durée doit être comprise entre 1 et 365 jours"}
+    if reference is None:
+        reference = uuid.uuid4().hex
+    if not isinstance(reference, str) or not reference.strip() or len(reference) > 120:
+        return {"succes": False, "message": "Référence d'opération invalide"}
+    try:
+        from users.credits import crediter_premium
+
+        ref_credit = f"admin-gift:{reference.strip()}"
+        statut = crediter_premium(
+            ref_credit,
+            user_id,
+            jours,
+            source=f"offert_par_admin:{administrateur_id}",
+            audit_admin_id=administrateur_id,
+        )
+        if statut == "deja":
+            return {"succes": False, "statut": "deja_traite", "message": "Cette opération a déjà été traitée"}
+        if statut != "ok":
+            return {"succes": False, "message": "Attribution Premium impossible"}
+        log_info("Premium offert par un administrateur", "ADMINISTRATION", extra={"user_id": user_id, "admin_id": administrateur_id, "jours": jours})
+        return {"succes": True, "message": f"{jours} jour(s) Premium offert(s) à {user_id}", "user_id": user_id, "jours": jours, "reference": ref_credit}
+    except Exception as exc:
+        log_error("Erreur d'offre Premium manuelle", "ADMINISTRATION", exception=exc)
+        return {"succes": False, "message": "Attribution Premium impossible"}
 
 
 # ---------------------------------------------------------------------------

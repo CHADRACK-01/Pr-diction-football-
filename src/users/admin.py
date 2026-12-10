@@ -147,7 +147,8 @@ def est_banni(user_id):
     """
     try:
         result = db_fetchone_strict(
-            "SELECT 1 FROM bannis WHERE user_id = ?",
+            "SELECT 1 FROM bannis WHERE user_id = ? "
+            "AND (expire_le IS NULL OR datetime(expire_le) > datetime('now'))",
             params=[user_id],
             db_context={"table": "bannis", "operation": "check"},
         )

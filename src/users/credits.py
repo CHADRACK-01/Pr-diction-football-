@@ -64,7 +64,7 @@ def _assurer_colonne_statut_credit():
     _assurer_colonne_statut_credit._verifie = True
 
 
-def crediter_premium(reference, user_id, jours, source="inconnue"):
+def crediter_premium(reference, user_id, jours, source="inconnue", audit_admin_id=None):
     """Ajoute les jours une seule fois, dans la même transaction que la référence.
 
     Retourne ``ok`` si appliqué, ``deja`` si la référence existe et ``echec``
@@ -78,6 +78,9 @@ def crediter_premium(reference, user_id, jours, source="inconnue"):
         or not isinstance(jours, int)
         or isinstance(jours, bool)
         or jours <= 0
+        or (audit_admin_id is not None and (
+            not isinstance(audit_admin_id, int) or isinstance(audit_admin_id, bool) or audit_admin_id <= 0
+        ))
     ):
         return "echec"
 
@@ -137,6 +140,11 @@ def crediter_premium(reference, user_id, jours, source="inconnue"):
             "UPDATE credits_premium SET statut = 'applique' WHERE reference = ?",
             (reference,),
         )
+        if audit_admin_id is not None:
+            conn.execute(
+                "INSERT INTO logs_admin (admin_id, action, details) VALUES (?, 'offrir_premium', ?)",
+                (audit_admin_id, f"user_id={user_id}; jours={jours}; reference={reference[:80]}"),
+            )
         conn.commit()
         transaction_ouverte = False
         log_info(f"Crédit appliqué : +{jours}j pour {user_id} ({reference})", "CREDITS")

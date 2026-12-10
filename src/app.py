@@ -52,6 +52,9 @@ app = Flask(__name__)
 # Handlers
 try:
     enregistrer_handlers(bot)
+    from core.administration.dashboard_admin import enregistrer_activite_telegram
+
+    enregistrer_activite_telegram(bot)
 except Exception as e:
     log_critical(
         message="Impossible d'enregistrer les handlers Telegram",

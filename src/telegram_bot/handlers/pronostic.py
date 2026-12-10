@@ -237,6 +237,7 @@ def enregistrer_pronostic_handlers(bot):
             return
 
         # --- ENVOI DU BULLETIN FORMATÉ (HTML) ---
+        bulletin_envoye = False
         try:
             from telegram_bot.prediction_handlers import _formater_bulletin_premium, _formater_bulletin_free
             is_prem = est_premium(user_id)
@@ -245,6 +246,7 @@ def enregistrer_pronostic_handlers(bot):
             from core.engagement.jeu_responsable import ajouter_mention
             bulletin = ajouter_mention(bulletin)
             bot.send_message(message.chat.id, bulletin, parse_mode="HTML")
+            bulletin_envoye = True
         except Exception as e:
             log_error("Erreur affichage bulletin", "PRONOSTIC", user_context=ctx, exception=e)
             bot.send_message(message.chat.id, "⚠️ Prédiction calculée mais affichage échoué.")
@@ -257,7 +259,7 @@ def enregistrer_pronostic_handlers(bot):
             sauvegarder_historique(
                 resultat["home_team"], resultat["away_team"], competition_reelle,
                 resultat["p_h"], resultat["p_d"], resultat["p_a"],
-                best_i, best_j
+                best_i, best_j, user_id=user_id, envoye=bulletin_envoye,
             )
         except Exception as e:
             log_error("Erreur sauvegarde historique", "PRONOSTIC", exception=e)

@@ -34,11 +34,12 @@ INVENTAIRE_DONNEES: tuple[dict[str, Any], ...] = (
     {"table": "blacklist_utilisateurs", "champs": ["user_id", "numero", "appareil", "motif"], "finalite": "prévention des abus et sécurité", "source": "src/core/administration/support_extension.py; création à la demande"},
     {"table": "avoirs_utilisateurs", "champs": ["user_id", "montant", "modifie_le"], "finalite": "suivi des avoirs", "source": "src/core/administration/support_extension.py; création à la demande"},
     {"table": "administrateurs", "champs": ["user_id", "nom", "ajoute_le"], "finalite": "gestion des accès administratifs", "source": "src/users/database/maintenance.py"},
-    {"table": "bannis", "champs": ["user_id", "raison", "banni_le"], "finalite": "modération et protection du service", "source": "src/users/database/maintenance.py"},
+    {"table": "bannis", "champs": ["user_id", "raison", "banni_le", "expire_le", "admin_id"], "finalite": "modération et protection du service", "source": "src/users/database/maintenance.py"},
     {"table": "logs_admin", "champs": ["admin_id", "action", "details", "date_action"], "finalite": "audit des opérations administratives", "source": "src/users/database/maintenance.py"},
     {"table": "historique_features", "champs": ["auteur_id", "feature_id", "actif", "date_bascule"], "finalite": "audit des changements de fonctionnalités", "source": "src/users/database/maintenance.py"},
     {"table": "codes_premium", "champs": ["code", "utilise_par", "date_creation", "date_utilisation"], "finalite": "gestion des codes et attribution Premium", "source": "src/users/database/maintenance.py"},
-    {"table": "resultats_pronostics", "champs": ["date_match", "pronostic_reco", "score_predit", "score_reel", "est_gagnant"], "finalite": "suivi global des résultats sportifs", "source": "src/users/database/maintenance.py; aucune liaison user_id au schéma central"},
+    {"table": "resultats_pronostics", "champs": ["user_id", "date_match", "pronostic_reco", "score_predit", "score_reel", "est_gagnant", "envoye_le"], "finalite": "suivi des pronostics envoyés et de leurs résultats", "source": "src/users/database/maintenance.py"},
+    {"table": "activite_utilisateur", "champs": ["user_id", "derniere_activite"], "finalite": "comptage des utilisateurs actifs avec consentement sur une fenêtre courte", "source": "src/users/database/maintenance.py et src/core/administration/dashboard_admin.py"},
     {"table": "alertes_live_scores", "champs": ["match_id", "buts_total", "score_home", "score_away"], "finalite": "état de déduplication des alertes globales", "source": "src/core/administration/alertes_live.py"},
     {"table": "logs applicatifs et journaux admin", "champs": ["user_id", "admin_id", "username, messages et contexte éventuels"], "finalite": "diagnostic et sécurité", "source": "src/core/utils/logs.py et src/users/database/maintenance.py"},
 )
@@ -48,6 +49,7 @@ INVENTAIRE_DONNEES: tuple[dict[str, Any], ...] = (
 TABLES_RETENTION = {
     "compteurs_jour": "date",
     "sessions_pronostic": "date_maj",
+    "activite_utilisateur": "derniere_activite",
 }
 
 # Colonnes et tables fixes : aucun nom reçu de l'utilisateur n'est interpolé.
@@ -68,6 +70,8 @@ TABLES_UTILISATEUR = {
     "avoirs_utilisateurs": "user_id",
     "administrateurs": "user_id",
     "bannis": "user_id",
+    "activite_utilisateur": "user_id",
+    "resultats_pronostics": "user_id",
     "logs_admin": "admin_id",
 }
 
@@ -285,6 +289,8 @@ _EXPORT_PERSONNEL = {
     "avoirs_utilisateurs": ("user_id", ("montant", "modifie_le")),
     "administrateurs": ("user_id", ("nom", "ajoute_le")),
     "bannis": ("user_id", ("banni_le",)),
+    "activite_utilisateur": ("user_id", ("derniere_activite",)),
+    "resultats_pronostics": ("user_id", ("date_match", "home_team", "away_team", "competition", "pronostic_reco", "score_predit", "score_reel", "est_gagnant", "envoye_le")),
 }
 
 
