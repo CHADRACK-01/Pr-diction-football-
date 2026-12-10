@@ -267,3 +267,32 @@ def test_all_catalogue_entries_have_a_source_mapping():
         if item["resolution_impl"] == "mapping_absent"
     ]
     assert unresolved == []
+
+
+def test_inventaire_repartit_chaque_fonctionnalite_dans_une_seule_categorie():
+    inventaire = feature_registry.inventorier_fonctionnalites()
+    statuts = feature_registry.obtenir_statut_global()
+
+    categorisees = (
+        inventaire["operationnelles"]
+        + inventaire["sous_dependance"]
+        + inventaire["partielles"]
+        + inventaire["a_implanter"]
+    )
+    assert inventaire["total"] == len(statuts)
+    assert sorted(categorisees, key=int) == sorted(statuts, key=int)
+
+
+def test_inventaire_distingue_operationnelles_partielle_et_sous_dependance():
+    inventaire = feature_registry.inventorier_fonctionnalites()
+    statuts = feature_registry.obtenir_statut_global()
+
+    for feature_id in inventaire["operationnelles"]:
+        assert statuts[feature_id]["pret"] is True
+
+    for feature_id in inventaire["sous_dependance"]:
+        assert statuts[feature_id]["statut_impl"] == "complete"
+        assert statuts[feature_id]["dependances_externes"]
+
+    for feature_id in inventaire["partielles"]:
+        assert statuts[feature_id]["statut_impl"] == "partielle"
