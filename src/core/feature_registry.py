@@ -3687,6 +3687,17 @@ _PARTIAL_FALLBACK_RANGES: tuple[tuple[int, int, str, str, str], ...] = (
     (625, 700, "core.administration.audit", "lancer_audit_complet", "Contrôle local partiel; l'automatisation dédiée reste à finaliser."),
 )
 
+# Identifiants dont l'entrée FEATURE_IMPL provient du remplissage générique par
+# _PARTIAL_FALLBACK_RANGES et non d'une implémentation dédiée. Calculé avant
+# l'application des replis : tout identifiant déjà présent dans FEATURE_IMPL
+# possède une implémentation dédiée explicite.
+_IDS_REPLI: frozenset[str] = frozenset(
+    str(feature_id)
+    for debut, fin, _module, _fonction, _note in _PARTIAL_FALLBACK_RANGES
+    for feature_id in range(debut, fin + 1)
+    if str(feature_id) not in FEATURE_IMPL
+)
+
 
 for _feature_id in range(1, 701):
     _feature_key = str(_feature_id)
@@ -3795,6 +3806,7 @@ def obtenir_statut_global() -> dict[str, dict[str, Any]]:
             "note": impl.get("note", "Non implémentée."),
             "resolution_impl": resolution["resolution"],
             "implementation_callable": resolution["callable"],
+            "implementation_dediee": feature_id not in _IDS_REPLI,
             "pret": (
                 resolution["callable"]
                 and statut_impl == "complete"
@@ -3835,3 +3847,58 @@ def lister_requerant_dependance(adaptateur: str) -> list[dict[str, Any]]:
         v for v in obtenir_statut_global().values()
         if adaptateur in v["dependances_externes"]
     ]
+
+
+def lister_operationnelles() -> list[dict[str, Any]]:
+    """Liste les fonctionnalités pleinement opérationnelles (``pret``)."""
+    return [
+        v for v in obtenir_statut_global().values()
+        if v["pret"]
+    ]
+
+
+def lister_partielles() -> list[dict[str, Any]]:
+    """Liste les fonctionnalités partiellement implémentées."""
+    return [
+        v for v in obtenir_statut_global().values()
+        if v["statut_impl"] == "partielle"
+    ]
+
+
+def inventorier_fonctionnalites() -> dict[str, Any]:
+    """Inventaire opérationnel/partiel du catalogue de fonctionnalités.
+
+    Répartit chaque fonctionnalité du registre dans une seule catégorie,
+    dérivée du code réel (résolution du symbole et dépendances externes) :
+
+    - ``operationnelles`` : symbole résolu, statut "complete" et aucune
+      dépendance externe (``pret`` est vrai) ;
+    - ``sous_dependance`` : statut "complete" mais dépendance externe
+      requise (adaptateur, clé API, TTS/STT...) ;
+    - ``partielles`` : statut "partielle", calcul local disponible mais
+      surface dédiée encore à finaliser ;
+    - ``a_implanter`` : symbole absent ou non résolu.
+
+    Retourne les identifiants triés par ordre numérique ainsi que le total.
+    """
+    statuts = obtenir_statut_global()
+    operationnelles: list[str] = []
+    sous_dependance: list[str] = []
+    partielles: list[str] = []
+    a_implanter: list[str] = []
+    for feature_id, item in statuts.items():
+        if item["statut_impl"] == "a_implanter" or not item["implementation_callable"]:
+            a_implanter.append(feature_id)
+        elif item["statut_impl"] == "partielle":
+            partielles.append(feature_id)
+        elif item["pret"]:
+            operationnelles.append(feature_id)
+        else:
+            sous_dependance.append(feature_id)
+    return {
+        "total": len(statuts),
+        "operationnelles": sorted(operationnelles, key=int),
+        "sous_dependance": sorted(sous_dependance, key=int),
+        "partielles": sorted(partielles, key=int),
+        "a_implanter": sorted(a_implanter, key=int),
+    }

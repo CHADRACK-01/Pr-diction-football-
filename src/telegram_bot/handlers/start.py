@@ -173,12 +173,11 @@ def envoyer_menu_principal(chat_id, user_id, bot, force_langue=None):
     except Exception:
         est_admin = False
 
-    if est_admin:
-        markup = _creer_clavier_admin(user_id)
-    else:
-        markup = creer_clavier_utilisateur(user_id)
-
     try:
+        if est_admin:
+            markup = _creer_clavier_admin(user_id)
+        else:
+            markup = creer_clavier_utilisateur(user_id)
         bot.send_message(chat_id, presentation, reply_markup=markup)
     except Exception as e:
         log_error(
@@ -226,6 +225,8 @@ def enregistrer_start_handlers(bot):
         user_id = user.id
         ctx = _contexte(user, message.chat.id)
         ctx["command"] = message.text or "/start"
+
+        log_info("Commande /start reçue", "START", user_context=ctx)
 
         try:
             if est_banni(user_id):
