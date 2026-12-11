@@ -3687,6 +3687,17 @@ _PARTIAL_FALLBACK_RANGES: tuple[tuple[int, int, str, str, str], ...] = (
     (625, 700, "core.administration.audit", "lancer_audit_complet", "Contrôle local partiel; l'automatisation dédiée reste à finaliser."),
 )
 
+# Identifiants dont l'entrée FEATURE_IMPL provient du remplissage générique par
+# _PARTIAL_FALLBACK_RANGES et non d'une implémentation dédiée. Calculé avant
+# l'application des replis : tout identifiant déjà présent dans FEATURE_IMPL
+# possède une implémentation dédiée explicite.
+_IDS_REPLI: frozenset[str] = frozenset(
+    str(feature_id)
+    for debut, fin, _module, _fonction, _note in _PARTIAL_FALLBACK_RANGES
+    for feature_id in range(debut, fin + 1)
+    if str(feature_id) not in FEATURE_IMPL
+)
+
 
 for _feature_id in range(1, 701):
     _feature_key = str(_feature_id)
@@ -3795,6 +3806,7 @@ def obtenir_statut_global() -> dict[str, dict[str, Any]]:
             "note": impl.get("note", "Non implémentée."),
             "resolution_impl": resolution["resolution"],
             "implementation_callable": resolution["callable"],
+            "implementation_dediee": feature_id not in _IDS_REPLI,
             "pret": (
                 resolution["callable"]
                 and statut_impl == "complete"
