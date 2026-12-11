@@ -204,10 +204,13 @@ Variables optionnelles :
 - `API_FOOTBALL_KEY_2`
 - `AIRTEL_API_KEY` + `AIRTEL_API_URL`
 - `AIRTEL_API_ALLOWED_HOSTS` (hôtes HTTPS autorisés pour l’API Airtel)
+- `AIRTEL_RECEIVER_NUMBER` (numéro de réception communiqué aux clients)
 - `ORANGE_API_KEY` + `ORANGE_API_URL`
 - `ORANGE_API_ALLOWED_HOSTS` (hôtes HTTPS autorisés pour l’API Orange)
+- `ORANGE_RECEIVER_NUMBER` (numéro de réception communiqué aux clients)
 - `MPESA_API_KEY` + `MPESA_API_URL`
 - `MPESA_API_ALLOWED_HOSTS` (hôtes HTTPS autorisés pour l’API M-Pesa)
+- `MPESA_RECEIVER_NUMBER` (numéro de réception communiqué aux clients)
 - `CANAL_USERNAME`
 - `CANAL_LIEN`
 - `MODE_TEST` (`true` ou `false`)
@@ -215,6 +218,10 @@ Variables optionnelles :
 - `RENDER` (`true` pour utiliser le dossier `/tmp/data`)
 
 Pour chaque fournisseur Mobile Money activé, renseigner la variable `*_API_ALLOWED_HOSTS` correspondante avec les noms d’hôtes de l’API officielle (liste séparée par des virgules, sans schéma ni chemin). Les URL de paiement sont refusées si leur hôte n’est pas explicitement autorisé.
+
+La vérification appelle `POST <API_URL>/verify` sur HTTPS et transmet `montant`, `reference` et `numero`. Le fournisseur doit renvoyer un statut de succès, la référence exacte et le montant exact. Tant que les API officielles n’ont pas été configurées pour respecter ce contrat, les demandes restent à valider manuellement et aucun crédit automatique n’est accordé. Les variables `*_RECEIVER_NUMBER` sont nécessaires pour afficher un destinataire; sans numéro configuré, le parcours empêche la création d’une nouvelle demande de paiement.
+
+Commandes d’administration ajoutées : `/modifier_abonnement ID prolonger|raccourcir JOURS`, `/historique_paiements ID`, `/generer_codes_masse 100|500|1000 PREFIXE JOURS`, `/creer_campagne_codes NOM QUANTITE REMISE_PCT` et `/rapport_campagnes_codes`. Le rapport campagne compte les utilisations de codes, pas les ventes encaissées.
 
 L’historique personnel des pronostics reste temporairement désactivé : les enregistrements historiques ne stockent pas l’identifiant Telegram de leur propriétaire. Ne pas afficher les anciennes lignes globales comme données personnelles ; la réactivation exige une migration avec attribution propriétaire fiable.
 

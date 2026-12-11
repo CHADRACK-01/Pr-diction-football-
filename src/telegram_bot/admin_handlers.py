@@ -54,6 +54,115 @@ def enregistrer_admin_handlers(bot):
             return donnees.decode("utf-8")
         return donnees[:limite - 3].decode("utf-8", "ignore") + "…"
 
+    def _envoyer_codes_csv(chat_id, codes, nom_fichier, caption):
+        output = io.StringIO()
+        champs = sorted({cle for ligne in codes for cle in ligne})
+        writer = csv.DictWriter(output, fieldnames=champs)
+        writer.writeheader()
+        writer.writerows(codes)
+        fichier = io.BytesIO(output.getvalue().encode("utf-8-sig"))
+        fichier.name = nom_fichier
+        bot.send_document(chat_id, fichier, caption=caption[:900])
+
+    @bot.message_handler(commands=["modifier_abonnement"])
+    def cmd_modifier_abonnement(message):
+        if not _admin_requis(message):
+            return
+        args = (message.text or "").split()
+        if len(args) != 4 or not args[1].isdecimal():
+            bot.reply_to(message, "Usage : /modifier_abonnement ID prolonger|raccourcir JOURS")
+            return
+        try:
+            jours = int(args[3])
+        except ValueError:
+            bot.reply_to(message, "Le nombre de jours doit être un entier.")
+            return
+        from core.administration.admin_outils import modifier_abonnement
+        resultat = modifier_abonnement(int(args[1]), jours, args[2].lower(), message.from_user.id)
+        bot.reply_to(message, resultat.get("message", "Modification impossible"))
+
+    @bot.message_handler(commands=["historique_paiements"])
+    def cmd_historique_paiements(message):
+        if not _admin_requis(message):
+            return
+        args = (message.text or "").split()
+        if len(args) != 2 or not args[1].isdecimal():
+            bot.reply_to(message, "Usage : /historique_paiements ID_UTILISATEUR")
+            return
+        from core.administration.admin_outils import historique_paiements_utilisateur
+        resultat = historique_paiements_utilisateur(int(args[1]), administrateur_id=message.from_user.id)
+        if not resultat.get("succes"):
+            bot.reply_to(message, resultat.get("message", "Historique indisponible"))
+            return
+        lignes = [f"Historique paiements utilisateur {args[1]} ({resultat['total']})"]
+        for paiement in resultat["paiements"]:
+            lignes.append(
+                f"#{paiement.get('id')} | {paiement.get('date_demande') or 'date inconnue'} | "
+                f"{paiement.get('montant')} | {paiement.get('statut')} | {paiement.get('abonnement')} | "
+                f"opérateur={paiement.get('operateur') or 'non enregistré'} | "
+                f"référence={paiement.get('reference_externe') or 'non enregistrée'} | "
+                f"preuve={'présente' if paiement.get('preuve_photo_id') else 'absente'}"
+            )
+        bot.reply_to(message, _texte_telegram("\n".join(lignes)))
+
+    @bot.message_handler(commands=["generer_codes_masse"])
+    def cmd_generer_codes_masse(message):
+        if not _admin_requis(message):
+            return
+        args = (message.text or "").split()
+        if len(args) != 4:
+            bot.reply_to(message, "Usage : /generer_codes_masse 100|500|1000 PREFIXE JOURS")
+            return
+        try:
+            quantite, jours = int(args[1]), int(args[3])
+        except ValueError:
+            bot.reply_to(message, "Quantité et durée doivent être des entiers.")
+            return
+        from core.administration.admin_outils import generer_codes_masse
+        resultat = generer_codes_masse(quantite, args[2], jours, message.from_user.id)
+        if resultat.get("succes"):
+            _envoyer_codes_csv(message.chat.id, resultat["codes"], "codes_premium.csv",
+                               f"{resultat['total']} codes créés; conserve ce fichier en lieu sûr.")
+        else:
+            bot.reply_to(message, resultat.get("message", "Génération impossible"))
+
+    @bot.message_handler(commands=["creer_campagne_codes"])
+    def cmd_creer_campagne_codes(message):
+        if not _admin_requis(message):
+            return
+        args = (message.text or "").split()
+        if len(args) < 4:
+            bot.reply_to(message, "Usage : /creer_campagne_codes NOM QUANTITE REMISE_PCT")
+            return
+        try:
+            quantite, remise = int(args[-2]), int(args[-1])
+        except ValueError:
+            bot.reply_to(message, "Quantité et remise doivent être des entiers.")
+            return
+        from core.administration.admin_outils import creer_campagne_codes
+        resultat = creer_campagne_codes(" ".join(args[1:-2]), quantite, remise, message.from_user.id)
+        if resultat.get("succes"):
+            _envoyer_codes_csv(message.chat.id, resultat["codes"], f"campagne_{resultat['campaign_id']}.csv",
+                               f"Campagne {resultat['campagne']} : {resultat['quantite']} codes créés. Le rapport suit les utilisations, pas les ventes encaissées.")
+        else:
+            bot.reply_to(message, resultat.get("message", "Création de campagne impossible"))
+
+    @bot.message_handler(commands=["rapport_campagnes_codes"])
+    def cmd_rapport_campagnes_codes(message):
+        if not _admin_requis(message):
+            return
+        from core.administration.admin_outils import rapport_campagnes_codes
+        resultat = rapport_campagnes_codes(message.from_user.id)
+        if not resultat.get("succes"):
+            bot.reply_to(message, resultat.get("message", "Rapport indisponible"))
+            return
+        lignes = ["Campagnes — classement par codes utilisés (pas les ventes)"]
+        lignes.extend(
+            f"{c['nom']} | remise {c['reduction_pct']}% | utilisations {c['utilisations']}/{c['codes_crees']}"
+            for c in resultat["campagnes"]
+        )
+        bot.reply_to(message, _texte_telegram("\n".join(lignes)))
+
     @bot.message_handler(commands=["dashboard_admin"])
     def cmd_dashboard_admin(message):
         if not _admin_requis(message):

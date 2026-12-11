@@ -28,7 +28,7 @@ def get_detail_tables():
         "utilisateurs", "matchs", "models_cache", "paiements_attente",
         "codes_premium", "logs_admin", "resultats_pronostics",
         "sessions_pronostic", "fonctionnalites_actives", "bankroll",
-        "equipes_favorites", "codes_promo",
+        "equipes_favorites", "codes_promo", "codes_promo_campaignes",
     ]
     resultats = []
     for table in tables:
@@ -394,6 +394,16 @@ def initialiser_tables():
                     date_utilisation TEXT
                 )
             """,
+            "codes_promo_campaignes": """
+                CREATE TABLE IF NOT EXISTS codes_promo_campaignes (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    nom TEXT NOT NULL,
+                    reduction_pct INTEGER NOT NULL,
+                    quantite INTEGER NOT NULL,
+                    administrateur_id INTEGER,
+                    date_creation TEXT DEFAULT CURRENT_TIMESTAMP
+                )
+            """,
         }
 
         for nom, sql in tables.items():
@@ -401,6 +411,17 @@ def initialiser_tables():
 
         _ajouter_colonnes_manquantes(conn, "utilisateurs", {"premium_depuis": "TEXT"})
         _ajouter_colonnes_manquantes(conn, "bannis", {"expire_le": "TEXT", "admin_id": "INTEGER"})
+        _ajouter_colonnes_manquantes(conn, "paiements_attente", {
+            "operateur": "TEXT", "reference_externe": "TEXT", "numero_expediteur": "TEXT",
+        })
+        _ajouter_colonnes_manquantes(conn, "codes_promo", {
+            "jours_premium": "INTEGER DEFAULT 1", "campaign_id": "INTEGER", "date_expiration": "TEXT",
+        })
+        conn.execute("""CREATE UNIQUE INDEX IF NOT EXISTS ux_paiements_reference_operateur
+            ON paiements_attente(operateur, reference_externe)
+            WHERE operateur IS NOT NULL AND operateur != ''
+              AND reference_externe IS NOT NULL AND reference_externe != ''""")
+        conn.commit()
 
         colonnes_matchs = {
             "hs": "INTEGER", "as_shots": "INTEGER",

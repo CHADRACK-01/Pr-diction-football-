@@ -276,7 +276,7 @@ def offrir_premium_manuellement(
 # ---------------------------------------------------------------------------
 # 96 - Prolonger / Raccourcir Abonnement
 # ---------------------------------------------------------------------------
-def modifier_abonnement(user_id: int, jours: int, action: str = "prolonger") -> dict[str, Any]:
+def modifier_abonnement(user_id: int, jours: int, action: str = "prolonger", administrateur_id: int | None = None) -> dict[str, Any]:
     """Prolonge ou raccourcit un abonnement Premium.
 
     Args:
@@ -287,25 +287,46 @@ def modifier_abonnement(user_id: int, jours: int, action: str = "prolonger") -> 
     Returns:
         Dictionnaire {succes, message}.
     """
+    if not _est_admin(administrateur_id):
+        return {"succes": False, "message": "Accès réservé aux administrateurs"}
+    if isinstance(user_id, bool) or not isinstance(user_id, int) or user_id <= 0 or user_id == administrateur_id:
+        return {"succes": False, "message": "Identifiant utilisateur invalide"}
+    if (isinstance(jours, bool) or not isinstance(jours, int) or not 1 <= jours <= 365
+            or not isinstance(action, str) or action not in {"prolonger", "raccourcir"}):
+        return {"succes": False, "message": "Action invalide ou durée hors limites (1 à 365 jours)"}
+    conn = None
     try:
+        conn = get_connection()
+        conn.execute("BEGIN")
         from users.account_base import modifier_duree_abonnement
-        modifier_duree_abonnement(user_id, jours=jours, action=action)
-        log_info(f"Abonnement user {user_id} : {action} de {jours} jour(s)", "ADMINISTRATION")
-        return {
-            "succes": True,
-            "message": f"Abonnement {action} de {jours} jour(s) pour user {user_id}.",
-            "user_id": user_id,
-            "jours": jours,
-        }
+        resultat = modifier_duree_abonnement(user_id, jours=jours, action=action, conn=conn)
+        if not resultat.get("succes"):
+            conn.rollback()
+            return resultat
+        conn.execute(
+            "INSERT INTO logs_admin (admin_id, action, details) VALUES (?, 'modifier_abonnement', ?)",
+            (administrateur_id, f"cible={user_id}; action={action}; jours={jours}; ancienne={resultat['ancienne_expiration']}; nouvelle={resultat['date_expiration']}"),
+        )
+        conn.commit()
+        log_info("Abonnement modifié par admin", "ADMINISTRATION", extra={"user_id": user_id, "admin_id": administrateur_id, "action": action, "jours": jours})
+        return {"succes": True, "message": f"Abonnement {action} de {jours} jour(s); expiration {resultat['date_expiration']}", **resultat, "user_id": user_id, "jours": jours}
     except Exception as e:
+        if conn is not None:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
         log_error("Erreur modification abonnement", "ADMINISTRATION", exception=e)
-        return {"succes": False, "message": str(e)}
+        return {"succes": False, "message": "Modification d'abonnement impossible"}
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 # ---------------------------------------------------------------------------
 # 97 - Historique Paiements par Utilisateur
 # ---------------------------------------------------------------------------
-def historique_paiements_utilisateur(user_id: int) -> dict[str, Any]:
+def historique_paiements_utilisateur(user_id: int, administrateur_id: int | None = None, limite: int = 50) -> dict[str, Any]:
     """Récupère l'historique des paiements d'un utilisateur.
 
     Args:
@@ -314,9 +335,17 @@ def historique_paiements_utilisateur(user_id: int) -> dict[str, Any]:
     Returns:
         Dictionnaire {succes, paiements, total}.
     """
+    if not _est_admin(administrateur_id):
+        return {"succes": False, "message": "Accès réservé aux administrateurs", "paiements": [], "total": 0}
+    if isinstance(user_id, bool) or not isinstance(user_id, int) or user_id <= 0:
+        return {"succes": False, "message": "Identifiant utilisateur invalide", "paiements": [], "total": 0}
+    if isinstance(limite, bool) or not isinstance(limite, int) or not 1 <= limite <= 100:
+        return {"succes": False, "message": "Limite invalide (1 à 100)", "paiements": [], "total": 0}
     try:
         from users.paiements import lister_paiements_utilisateur
-        paiements = lister_paiements_utilisateur(user_id) or []
+        paiements = lister_paiements_utilisateur(user_id, limite=limite)
+        if paiements is None:
+            return {"succes": False, "message": "Historique temporairement indisponible", "paiements": [], "total": 0}
         log_info(f"Historique paiements user {user_id} : {len(paiements)} entrée(s)", "ADMINISTRATION")
         return {
             "succes": True,
@@ -326,13 +355,13 @@ def historique_paiements_utilisateur(user_id: int) -> dict[str, Any]:
         }
     except Exception as e:
         log_error("Erreur historique paiements", "ADMINISTRATION", exception=e)
-        return {"succes": False, "message": str(e), "paiements": [], "total": 0}
+        return {"succes": False, "message": "Historique temporairement indisponible", "paiements": [], "total": 0}
 
 
 # ---------------------------------------------------------------------------
 # 99 - Générateur de Codes en Masse
 # ---------------------------------------------------------------------------
-def generer_codes_masse(quantite: int, prefixe: str = "PROMO", duree_jours: int = 30) -> dict[str, Any]:
+def generer_codes_masse(quantite: int, prefixe: str = "PREM", duree_jours: int = 30, administrateur_id: int | None = None) -> dict[str, Any]:
     """Génère un lot de codes promo uniques.
 
     Args:
@@ -343,29 +372,56 @@ def generer_codes_masse(quantite: int, prefixe: str = "PROMO", duree_jours: int 
     Returns:
         Dictionnaire {succes, codes, total}.
     """
+    import re
+    if not _est_admin(administrateur_id):
+        return {"succes": False, "message": "Accès réservé aux administrateurs", "codes": [], "total": 0}
+    prefixe = prefixe.strip().upper() if isinstance(prefixe, str) else ""
+    if (quantite not in (100, 500, 1000) or isinstance(quantite, bool)
+            or not re.fullmatch(r"[A-Z0-9]{2,12}", prefixe)
+            or isinstance(duree_jours, bool) or not isinstance(duree_jours, int) or not 1 <= duree_jours <= 365):
+        return {"succes": False, "message": "Quantité autorisée : 100, 500 ou 1000; préfixe alphanumérique (2–12); durée 1–365 jours", "codes": [], "total": 0}
+    import secrets
+    import string
+    alphabet = string.ascii_uppercase + string.digits
+    conn = None
     try:
-        import secrets
-        import string
+        conn = get_connection()
+        conn.execute("BEGIN")
         codes = []
         for _ in range(quantite):
-            suffixe = "".join(secrets.choice(string.ascii_uppercase + string.digits) for _ in range(8))
-            codes.append({"code": f"{prefixe}-{suffixe}", "duree_jours": duree_jours})
-        log_info(f"Génération de {quantite} codes promo (préfixe: {prefixe})", "ADMINISTRATION")
-        return {
-            "succes": True,
-            "codes": codes,
-            "total": len(codes),
-            "prefixe": prefixe,
-        }
+            for _essai in range(10):
+                code = f"{prefixe}-" + "".join(secrets.choice(alphabet) for _ in range(10))
+                curseur = conn.execute(
+                    "INSERT INTO codes_premium (code, jours) VALUES (?, ?) ON CONFLICT(code) DO NOTHING",
+                    (code, duree_jours),
+                )
+                if curseur.rowcount == 1:
+                    codes.append({"code": code, "duree_jours": duree_jours})
+                    break
+            else:
+                raise RuntimeError("Échec de génération d'un identifiant unique")
+        conn.execute("INSERT INTO logs_admin (admin_id, action, details) VALUES (?, 'generer_codes_masse', ?)",
+                     (administrateur_id, f"quantite={quantite}; prefixe={prefixe}; jours={duree_jours}"))
+        conn.commit()
+        log_info("Lot de codes Premium persisté", "ADMINISTRATION", extra={"quantite": quantite, "admin_id": administrateur_id})
+        return {"succes": True, "codes": codes, "total": len(codes), "prefixe": prefixe}
     except Exception as e:
+        if conn is not None:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
         log_error("Erreur génération codes", "ADMINISTRATION", exception=e)
-        return {"succes": False, "message": str(e), "codes": [], "total": 0}
+        return {"succes": False, "message": "Génération du lot impossible", "codes": [], "total": 0}
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 # ---------------------------------------------------------------------------
 # 100 - Codes par Lot / Campagne
 # ---------------------------------------------------------------------------
-def creer_campagne_codes(nom_campagne: str, quantite: int, reduction_pct: int) -> dict[str, Any]:
+def creer_campagne_codes(nom_campagne: str, quantite: int, reduction_pct: int, administrateur_id: int | None = None) -> dict[str, Any]:
     """Crée une campagne de codes promotionnels.
 
     Args:
@@ -376,24 +432,96 @@ def creer_campagne_codes(nom_campagne: str, quantite: int, reduction_pct: int) -
     Returns:
         Dictionnaire {succes, campagne, codes}.
     """
+    import re
+    if not _est_admin(administrateur_id):
+        return {"succes": False, "message": "Accès réservé aux administrateurs", "codes": []}
+    if (not isinstance(nom_campagne, str) or not 2 <= len(nom_campagne.strip()) <= 40
+            or isinstance(quantite, bool) or not isinstance(quantite, int) or not 1 <= quantite <= 1000
+            or isinstance(reduction_pct, bool) or not isinstance(reduction_pct, int) or not 1 <= reduction_pct <= 100):
+        return {"succes": False, "message": "Nom, quantité (1–1000) ou remise (1–100 %) invalide", "codes": []}
+    nom = nom_campagne.strip()
+    prefixe = re.sub(r"[^A-Z0-9]+", "-", nom.upper()).strip("-")[:20]
+    if not prefixe:
+        return {"succes": False, "message": "Nom de campagne invalide", "codes": []}
+    import secrets
+    import string
+    alphabet = string.ascii_uppercase + string.digits
+    conn = None
     try:
-        import secrets
-        import string
+        conn = get_connection()
+        conn.execute("BEGIN")
+        conn.execute("""CREATE TABLE IF NOT EXISTS codes_promo_campaignes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, nom TEXT NOT NULL,
+            reduction_pct INTEGER NOT NULL, quantite INTEGER NOT NULL,
+            administrateur_id INTEGER, date_creation TEXT DEFAULT CURRENT_TIMESTAMP)""")
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(codes_promo)").fetchall()}
+        if "jours_premium" not in cols:
+            conn.execute("ALTER TABLE codes_promo ADD COLUMN jours_premium INTEGER DEFAULT 1")
+        if "campaign_id" not in cols:
+            conn.execute("ALTER TABLE codes_promo ADD COLUMN campaign_id INTEGER")
+        if "date_expiration" not in cols:
+            conn.execute("ALTER TABLE codes_promo ADD COLUMN date_expiration TEXT")
+        curseur = conn.execute(
+            "INSERT INTO codes_promo_campaignes (nom, reduction_pct, quantite, administrateur_id) VALUES (?, ?, ?, ?)",
+            (nom, reduction_pct, quantite, administrateur_id),
+        )
+        campaign_id = curseur.lastrowid
         codes = []
         for _ in range(quantite):
-            suffixe = "".join(secrets.choice(string.ascii_uppercase + string.digits) for _ in range(6))
-            codes.append({"code": f"{nom_campagne.upper()}-{suffixe}", "reduction_pct": reduction_pct})
-        log_info(f"Campagne '{nom_campagne}' : {quantite} codes, -{reduction_pct}%", "ADMINISTRATION")
-        return {
-            "succes": True,
-            "campagne": nom_campagne,
-            "quantite": len(codes),
-            "reduction_pct": reduction_pct,
-            "codes": codes,
-        }
+            for _essai in range(10):
+                code = f"{prefixe}-" + "".join(secrets.choice(alphabet) for _ in range(8))
+                inserted = conn.execute(
+                    """INSERT INTO codes_promo
+                       (code, type_reduction, valeur, limite_utilisation, deja_utilise, jours_premium, campaign_id)
+                       VALUES (?, 'pourcentage', ?, 1, 0, 1, ?)
+                       ON CONFLICT(code) DO NOTHING""",
+                    (code, reduction_pct, campaign_id),
+                )
+                if inserted.rowcount == 1:
+                    codes.append({"code": code, "reduction_pct": reduction_pct})
+                    break
+            else:
+                raise RuntimeError("Échec de génération d'un code unique")
+        conn.execute("INSERT INTO logs_admin (admin_id, action, details) VALUES (?, 'creer_campagne_codes', ?)",
+                     (administrateur_id, f"campaign_id={campaign_id}; nom={nom[:40]}; quantite={quantite}; remise={reduction_pct}"))
+        conn.commit()
+        return {"succes": True, "campagne": nom, "campaign_id": campaign_id,
+                "quantite": len(codes), "reduction_pct": reduction_pct, "codes": codes,
+                "metrique": "utilisations de codes; les ventes et paiements effectifs ne sont pas mesurés"}
     except Exception as e:
+        if conn is not None:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
         log_error("Erreur création campagne", "ADMINISTRATION", exception=e)
-        return {"succes": False, "message": str(e)}
+        return {"succes": False, "message": "Création de campagne impossible", "codes": []}
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def rapport_campagnes_codes(administrateur_id: int | None = None) -> dict[str, Any]:
+    """Compare les campagnes par codes consommés (pas par ventes encaissées)."""
+    if not _est_admin(administrateur_id):
+        return {"succes": False, "message": "Accès réservé aux administrateurs", "campagnes": []}
+    conn = None
+    try:
+        conn = get_connection()
+        rows = conn.execute("""SELECT c.id, c.nom, c.reduction_pct, c.quantite,
+                  COUNT(p.code), COALESCE(SUM(p.deja_utilise), 0)
+                  FROM codes_promo_campaignes c LEFT JOIN codes_promo p ON p.campaign_id = c.id
+                  GROUP BY c.id ORDER BY COALESCE(SUM(p.deja_utilise), 0) DESC, c.id DESC LIMIT 100""").fetchall()
+        items = [{"campaign_id": r[0], "nom": r[1], "reduction_pct": r[2], "codes_prevus": r[3],
+                  "codes_crees": r[4], "utilisations": r[5]} for r in rows]
+        return {"succes": True, "campagnes": items, "total": len(items),
+                "metrique": "utilisations de codes; ne représente pas les ventes encaissées"}
+    except Exception as e:
+        log_error("Erreur rapport campagnes", "ADMINISTRATION", exception=e)
+        return {"succes": False, "message": "Rapport de campagnes indisponible", "campagnes": []}
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 # ---------------------------------------------------------------------------

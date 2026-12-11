@@ -13,11 +13,13 @@ Aucun paiement n'est simulé comme réussi si le fournisseur n'est pas configur�
 from __future__ import annotations
 
 import os
+from decimal import Decimal, InvalidOperation
 from urllib.parse import urlsplit
 
 import requests
 
 from core.adaptateurs.base import FournisseurPaiement, ResultatAdaptateur, _resultat
+from core.utils.logs import log_error
 
 TIMEOUT_SEC = 10
 
@@ -51,23 +53,29 @@ class AdaptateurPaiementMobileMoney(FournisseurPaiement):
     """
 
     def __init__(self):
-        self._config = {
-            "airtel": {
-                "cle": os.environ.get("AIRTEL_API_KEY", ""),
-                "url": os.environ.get("AIRTEL_API_URL", ""),
-                "hotes_autorises": os.environ.get("AIRTEL_API_ALLOWED_HOSTS", ""),
-            },
-            "m-pesa": {
-                "cle": os.environ.get("MPESA_API_KEY", ""),
-                "url": os.environ.get("MPESA_API_URL", ""),
-                "hotes_autorises": os.environ.get("MPESA_API_ALLOWED_HOSTS", ""),
-            },
-            "orange": {
-                "cle": os.environ.get("ORANGE_API_KEY", ""),
-                "url": os.environ.get("ORANGE_API_URL", ""),
-                "hotes_autorises": os.environ.get("ORANGE_API_ALLOWED_HOSTS", ""),
-            },
-        }
+        try:
+            self._config = {
+                "airtel": {
+                    "cle": os.environ.get("AIRTEL_API_KEY", ""),
+                    "url": os.environ.get("AIRTEL_API_URL", ""),
+                    "hotes_autorises": os.environ.get("AIRTEL_API_ALLOWED_HOSTS", ""),
+                },
+                "m-pesa": {
+                    "cle": os.environ.get("MPESA_API_KEY", ""),
+                    "url": os.environ.get("MPESA_API_URL", ""),
+                    "hotes_autorises": os.environ.get("MPESA_API_ALLOWED_HOSTS", ""),
+                },
+                "orange": {
+                    "cle": os.environ.get("ORANGE_API_KEY", ""),
+                    "url": os.environ.get("ORANGE_API_URL", ""),
+                    "hotes_autorises": os.environ.get("ORANGE_API_ALLOWED_HOSTS", ""),
+                },
+            }
+        except Exception as exc:
+            log_error("Lecture de la configuration Mobile Money impossible", "ADAPTATEUR_PAIEMENT",
+                      exception=exc)
+            self._config = {nom: {"cle": "", "url": "", "hotes_autorises": ""}
+                            for nom in ("airtel", "m-pesa", "orange")}
 
     def _config_operateur(self, operateur: str) -> dict[str, str] | None:
         cfg = self._config.get(operateur.lower())
@@ -86,6 +94,11 @@ class AdaptateurPaiementMobileMoney(FournisseurPaiement):
         numero_expediteur: str,
     ) -> ResultatAdaptateur:
         """Vérifie qu'une référence de paiement a été validée par l'opérateur."""
+        if (operateur not in {"airtel", "m-pesa", "orange"}
+                or isinstance(montant, bool) or not isinstance(montant, int) or montant <= 0
+                or not isinstance(reference, str) or not 1 <= len(reference.strip()) <= 128
+                or not isinstance(numero_expediteur, str) or not 7 <= len(numero_expediteur.strip()) <= 32):
+            return _resultat(False, None, "Paramètres de vérification invalides")
         cfg = self._config_operateur(operateur)
         if not cfg:
             return _resultat(False, None, f"Opérateur {operateur} non configuré (clé/URL manquante)")
@@ -104,8 +117,26 @@ class AdaptateurPaiementMobileMoney(FournisseurPaiement):
             if resp.status_code != 200:
                 return _resultat(False, None, f"Erreur HTTP {resp.status_code} lors de la vérification")
             donnees = resp.json()
-            valide = donnees.get("statut") == "succes" or donnees.get("success") is True
-            return _resultat(valide, donnees, None if valide else "Paiement non confirmé")
+            if not isinstance(donnees, dict):
+                return _resultat(False, None, "Réponse fournisseur invalide")
+            statut = donnees.get("statut", donnees.get("status"))
+            statut_ok = str(statut).strip().lower() in {"succes", "success", "completed"} or donnees.get("success") is True
+            ref_retournee = donnees.get("reference") or donnees.get("transaction_id")
+            montant_retourne = donnees.get("montant", donnees.get("amount"))
+            try:
+                concordance_montant = Decimal(str(montant_retourne)) == Decimal(montant)
+            except (InvalidOperation, TypeError, ValueError):
+                concordance_montant = False
+            if not statut_ok:
+                return _resultat(False, donnees, "Paiement non confirmé")
+            if not isinstance(ref_retournee, str) or ref_retournee.strip() != reference.strip():
+                return _resultat(False, donnees, "Référence fournisseur absente ou différente")
+            if not concordance_montant:
+                return _resultat(False, donnees, "Montant fournisseur absent ou différent")
+            operateur_retourne = donnees.get("operateur", donnees.get("operator"))
+            if operateur_retourne is not None and str(operateur_retourne).strip().lower() != operateur:
+                return _resultat(False, donnees, "Opérateur fournisseur différent")
+            return _resultat(True, donnees, None)
         except requests.RequestException as e:
             return _resultat(False, None, f"Erreur réseau {operateur} : {type(e).__name__}")
         except (ValueError, KeyError) as e:

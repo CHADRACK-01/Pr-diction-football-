@@ -6,9 +6,11 @@ Gestion des paiements (Stars + Mobile Money + Codes).
 """
 
 import time
+import os
 import threading
 import telebot
 from datetime import datetime, timedelta
+from decimal import Decimal, InvalidOperation
 
 from users.credits import crediter_premium
 from users.paiements import reouvrir_demande, liberer_code
@@ -24,11 +26,24 @@ from core.translations import get_text
 from core.utils.logs import log_info, log_error, log_warning
 from config import TAUX_CDF_PAR_STAR, ADMIN_ID
 
-COORDONNEES_MOBILE = {
-    "Airtel Money": "Fonctionnalité à venir",
-    "Orange Money": "+243 842 453 217",
-    "M-Pesa": "Fonctionnalité à venir",
+OPERATEURS_MOBILE = {
+    "airtel": ("Airtel Money", "AIRTEL_RECEIVER_NUMBER"),
+    "m-pesa": ("M-Pesa", "MPESA_RECEIVER_NUMBER"),
+    "orange": ("Orange Money", "ORANGE_RECEIVER_NUMBER"),
 }
+
+
+def _lire_destinations_mobile():
+    """Lit les numéros de réception sans conserver de coordonnées dans le code."""
+    try:
+        destinations = {code: os.environ.get(env_name, "").strip() for code, (_, env_name) in OPERATEURS_MOBILE.items()}
+        return {
+            code: (value if len(value) <= 32 and all(c.isdigit() or c in "+ -()" for c in value) else "")
+            for code, value in destinations.items()
+        }
+    except Exception as exc:
+        log_error("Lecture des destinations Mobile Money impossible", "PAIEMENT", exception=exc)
+        return {}
 
 PAIEMENT_SESSIONS = {}
 _PAIEMENT_LOCK = threading.Lock()
@@ -184,10 +199,12 @@ def enregistrer_payment_handlers(bot):
         texte += f"• En CDF : {formater_prix(montant_cdf, 'CDF')}\n"
         texte += f"• En USD : {formater_prix(montant_cdf, 'USD')}\n"
         texte += f"• En EUR : {formater_prix(montant_cdf, 'EUR')}\n\n"
-        texte += f"👇 <b>Envoyez le montant sur l'un de ces numéros :</b>\n\n"
-        
-        for nom, numero in COORDONNEES_MOBILE.items():
-            texte += f"📱 {nom} : <code>{numero}</code>\n"
+        texte += "👇 <b>Destinataires configurés :</b>\n\n"
+        destinations = _lire_destinations_mobile()
+        for code, (nom, _) in OPERATEURS_MOBILE.items():
+            numero = destinations.get(code, "")
+            numero_sure = _echapper_champ_admin(numero, 32) if numero else "indisponible"
+            texte += f"📱 {nom} : <code>{numero_sure}</code>\n"
 
         markup = telebot.types.InlineKeyboardMarkup()
         markup.add(telebot.types.InlineKeyboardButton(
@@ -210,31 +227,78 @@ def enregistrer_payment_handlers(bot):
             pass
 
         try:
-            msg = bot.send_message(
-                call.message.chat.id,
-                "📱 <b>ÉTAPE 1/2</b>\n\n"
-                "Envoie le <b>numéro de téléphone</b> depuis lequel tu as payé :\n"
-                "Exemple : 0821234567",
-                parse_mode="HTML"
-            )
-            bot.register_next_step_handler(msg, _recevoir_numero)
+            session = _get_session_paiement(call.from_user.id)
+            if not session or session.get("abo") not in ABONNEMENTS:
+                bot.send_message(call.message.chat.id, "Cette session de paiement a expiré. Recommence le paiement.")
+                return
+            destinations = _lire_destinations_mobile()
+            disponibles = [code for code in OPERATEURS_MOBILE if destinations.get(code)]
+            if not disponibles:
+                vars_manquantes = ", ".join(env for _, env in OPERATEURS_MOBILE.values())
+                log_warning("Aucun destinataire Mobile Money configuré", "PAIEMENT", extra={"variables": vars_manquantes})
+                for admin in get_tous_admins():
+                    try:
+                        bot.send_message(admin["user_id"], f"Configuration Mobile Money incomplète. Variables de réception absentes/invalides : {vars_manquantes}")
+                    except Exception as notify_error:
+                        log_warning("Impossible de notifier l'admin de la configuration Mobile Money", "PAIEMENT", exception=notify_error)
+                bot.send_message(call.message.chat.id, "Le paiement Mobile Money n'est pas disponible actuellement. L'administration a été informée.")
+                return
+            markup = telebot.types.InlineKeyboardMarkup(row_width=1)
+            for code in disponibles:
+                label = OPERATEURS_MOBILE[code][0]
+                markup.add(telebot.types.InlineKeyboardButton(label, callback_data=f"mmop|{code}"))
+            bot.send_message(call.message.chat.id, "Choisis l'opérateur utilisé :", reply_markup=markup)
         except Exception as e:
             log_error(f"Impossible de demander le numéro", "PAIEMENT", exception=e)
+
+    @bot.callback_query_handler(func=lambda call: call.data.startswith("mmop|"))
+    def choisir_operateur_mobile(call):
+        user_id = call.from_user.id
+        operateur = call.data.split("|", 1)[1]
+        if operateur not in {"airtel", "m-pesa", "orange"}:
+            bot.answer_callback_query(call.id, "Opérateur invalide")
+            return
+        if not _lire_destinations_mobile().get(operateur):
+            bot.answer_callback_query(call.id, "Opérateur non configuré")
+            _, variable = OPERATEURS_MOBILE[operateur]
+            for admin in get_tous_admins():
+                try:
+                    bot.send_message(admin["user_id"], f"Paiement Mobile Money bloqué : renseigne la variable {variable}.")
+                except Exception as notify_error:
+                    log_warning("Impossible de notifier l'admin de destination manquante", "PAIEMENT", exception=notify_error)
+            return
+        session = _get_session_paiement(user_id)
+        if not session or session.get("abo") not in ABONNEMENTS:
+            bot.answer_callback_query(call.id, "Session expirée")
+            bot.send_message(call.message.chat.id, "Recommence le paiement.")
+            return
+        with _PAIEMENT_LOCK:
+            PAIEMENT_SESSIONS[user_id]["operateur"] = operateur
+        bot.answer_callback_query(call.id, "Opérateur enregistré")
+        msg = bot.send_message(
+            call.message.chat.id,
+            "📱 Envoie le numéro de téléphone depuis lequel tu as payé (7 à 32 caractères).",
+        )
+        bot.register_next_step_handler(msg, _recevoir_numero)
 
     def _recevoir_numero(message):
         user_id = message.from_user.id
         numero = (message.text or "").strip()
-        
-        if not numero or len(numero) < 9:
+        numero = numero.replace(" ", "").replace("-", "").replace("(", "").replace(")", "")
+
+        if (not numero or not 7 <= len(numero.removeprefix("+")) <= 15
+                or not numero.removeprefix("+").isdigit()
+                or numero.count("+") > 1 or ("+" in numero and not numero.startswith("+"))):
             bot.reply_to(message, "❌ Numéro invalide. Action annulée.")
             return
         
         # Stockage du numéro dans la session
         with _PAIEMENT_LOCK:
-            if user_id in PAIEMENT_SESSIONS:
+            if user_id in PAIEMENT_SESSIONS and PAIEMENT_SESSIONS[user_id].get("operateur"):
                 PAIEMENT_SESSIONS[user_id]["numero"] = numero
             else:
-                PAIEMENT_SESSIONS[user_id] = {"numero": numero, "ts": time.time()}
+                bot.reply_to(message, "❌ Session Mobile Money expirée. Recommence le paiement.")
+                return
         
         msg = bot.send_message(
             message.chat.id,
@@ -249,13 +313,16 @@ def enregistrer_payment_handlers(bot):
         user_id = message.from_user.id
         reference = (message.text or "").strip()
         
-        if not reference:
+        if not reference or len(reference) > 128 or not all(c.isalnum() or c in "-_./" for c in reference):
             bot.reply_to(message, "❌ Référence invalide. Action annulée.")
             return
             
         with _PAIEMENT_LOCK:
             if user_id in PAIEMENT_SESSIONS:
                 PAIEMENT_SESSIONS[user_id]["reference"] = reference
+            else:
+                bot.reply_to(message, "❌ Session Mobile Money expirée. Recommence le paiement.")
+                return
         
         msg = bot.send_message(
             message.chat.id,
@@ -290,8 +357,12 @@ def enregistrer_payment_handlers(bot):
         abo = ABONNEMENTS[abo_key]
         montant = _montant_cdf(abo_key)
 
+        operateur = session.get("operateur")
         try:
-            demande_id = creer_demande_paiement(user_id, abo_key, montant, file_id)
+            demande_id = creer_demande_paiement(
+                user_id, abo_key, montant, file_id, operateur=operateur,
+                reference_externe=session.get("reference"), numero_expediteur=session.get("numero"),
+            )
         except Exception as e:
             log_error(f"Impossible de créer la demande", "PAIEMENT", user_context=ctx, exception=e)
             bot.reply_to(message, "❌ Erreur. L'admin a été prévenu.")
@@ -313,12 +384,13 @@ def enregistrer_payment_handlers(bot):
                 telebot.types.InlineKeyboardButton("✅ Valider", callback_data=f"vpay|{demande_id}"),
                 telebot.types.InlineKeyboardButton("❌ Refuser", callback_data=f"rpay|{demande_id}"),
             )
+            markup.add(telebot.types.InlineKeyboardButton("🔎 Vérifier automatiquement", callback_data=f"avpay|{demande_id}"))
 
             caption = (
                 f"📸 <b>NOUVELLE DEMANDE #{demande_id}</b>\n\n"
                 f"User : {nom_user}\nID : {user_id}\n"
                 f"Abo : {abo['nom']}\nMontant : {formater_prix(montant, 'CDF')}\n\n"
-                f"📱 <b>Infos de paiement :</b>\n"
+                f"📱 <b>Infos de paiement :</b>\nOpérateur : {operateur or '—'}\n"
                 f"Numéro : <code>{numero}</code>\n"
                 f"Référence : <code>{reference}</code>"
             )
@@ -378,6 +450,86 @@ def enregistrer_payment_handlers(bot):
     # =========================================================
     # VALIDATION / REFUS
     # =========================================================
+    @bot.callback_query_handler(func=lambda call: call.data.startswith("avpay|"))
+    def verifier_paiement_mobile_auto(call):
+        admin_id = call.from_user.id
+        ctx = _get_contexte_user(call.from_user, call.message.chat.id)
+        try:
+            if not est_administrateur(admin_id):
+                bot.answer_callback_query(call.id, "Accès refusé")
+                return
+            demande_id = int(call.data.split("|", 1)[1])
+        except (ValueError, IndexError):
+            bot.answer_callback_query(call.id, "Identifiant invalide")
+            return
+        except Exception as exc:
+            log_error("Impossible de vérifier l'accès admin", "PAIEMENT", user_context=ctx, exception=exc)
+            bot.answer_callback_query(call.id, "Vérification admin indisponible")
+            return
+
+        demande = get_demande(demande_id)
+        if not demande or demande.get("statut") != "en_attente":
+            bot.answer_callback_query(call.id, "Demande absente ou déjà traitée")
+            return
+        champs = (demande.get("operateur"), demande.get("reference_externe"), demande.get("numero_expediteur"))
+        if not all(champs):
+            bot.answer_callback_query(call.id, "Données Mobile Money manquantes")
+            bot.send_message(call.message.chat.id, f"La demande #{demande_id} n'a pas les données requises; conserve la validation manuelle.")
+            return
+        demande_validee = False
+        credit_confirme = False
+        try:
+            from core.services.paiement import ServicePaiement
+            resultat = ServicePaiement().verifier_paiement(
+                demande["operateur"], int(demande["montant"]),
+                demande["reference_externe"], demande["numero_expediteur"],
+            )
+            payload = resultat.get("donnees") or {}
+            reference_fournisseur = payload.get("reference") or payload.get("transaction_id")
+            montant_fournisseur = payload.get("montant", payload.get("amount"))
+            try:
+                montant_concordant = Decimal(str(montant_fournisseur)) == Decimal(str(demande["montant"]))
+            except (InvalidOperation, TypeError, ValueError):
+                montant_concordant = False
+            if (not resultat.get("valide") or reference_fournisseur != demande["reference_externe"]
+                    or not montant_concordant):
+                raison = resultat.get("erreur") or "La réponse ne correspond pas au montant/référence attendu"
+                log_warning("Vérification Mobile Money échouée", "PAIEMENT", user_context=ctx,
+                            extra={"demande_id": demande_id, "raison": raison})
+                bot.answer_callback_query(call.id, "Paiement non confirmé")
+                bot.send_message(call.message.chat.id, f"❌ Demande #{demande_id} non vérifiée : {raison[:250]}")
+                return
+            if not valider_demande(demande_id, admin_id):
+                bot.answer_callback_query(call.id, "Déjà traité")
+                return
+            demande_validee = True
+            jours = _jours_pour_abo(demande["abonnement"])
+            statut_credit = crediter_premium(f"paiement:{demande_id}", demande["user_id"], jours, "mobile_money_auto")
+            if statut_credit not in {"ok", "deja"}:
+                if not reouvrir_demande(demande_id):
+                    log_error("Impossible de réouvrir la demande après échec de crédit", "PAIEMENT",
+                              extra={"demande_id": demande_id})
+                bot.answer_callback_query(call.id, "Crédit impossible; demande réouverte")
+                bot.send_message(call.message.chat.id, f"⚠️ Paiement vérifié mais crédit impossible pour #{demande_id}; demande remise en attente.")
+                return
+            credit_confirme = True
+            bot.answer_callback_query(call.id, "Paiement confirmé et crédit appliqué")
+            bot.send_message(call.message.chat.id, f"✅ Paiement Mobile Money #{demande_id} vérifié; +{jours} jours.")
+            try:
+                langue = get_langue(demande["user_id"])
+                bot.send_message(demande["user_id"], get_text("pay_valide", langue, jours=jours))
+            except Exception as exc:
+                log_error("Paiement vérifié, notification client impossible", "PAIEMENT", exception=exc,
+                          extra={"demande_id": demande_id})
+        except Exception as exc:
+            log_error("Erreur de vérification automatique Mobile Money", "PAIEMENT", user_context=ctx,
+                      exception=exc, extra={"demande_id": demande_id})
+            if demande_validee and not credit_confirme and not reouvrir_demande(demande_id):
+                log_error("Échec de réouverture après exception de crédit", "PAIEMENT", user_context=ctx,
+                          extra={"demande_id": demande_id})
+            bot.answer_callback_query(call.id, "Erreur de vérification; aucun crédit effectué")
+            bot.send_message(call.message.chat.id, f"❌ Erreur lors de la vérification de #{demande_id}. Aucun crédit automatique n'a été effectué.")
+
     @bot.callback_query_handler(func=lambda call: call.data.startswith("vpay|"))
     def valider_paiement(call):
         admin_id = call.from_user.id

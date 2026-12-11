@@ -334,6 +334,59 @@ def set_premium(user_id, date_expiration):
     return True
 
 
+def modifier_duree_abonnement(user_id, jours, action, conn=None):
+    """Modifie la date d'expiration Premium pour une action administrateur.
+
+    L'appelant peut transmettre une connexion déjà transactionnelle afin de
+    regrouper la modification et son journal d'audit dans le même commit.
+    Une prolongation repart de maintenant si l'abonnement est absent/expiré;
+    une réduction est refusée si l'abonnement n'est pas actuellement actif.
+    """
+    if (isinstance(user_id, bool) or not isinstance(user_id, int) or user_id <= 0
+            or isinstance(jours, bool) or not isinstance(jours, int) or not 1 <= jours <= 365
+            or not isinstance(action, str) or action not in {"prolonger", "raccourcir"}):
+        return {"succes": False, "message": "Paramètres de modification invalides"}
+
+    owned = conn is None
+    if owned:
+        from users.database import get_connection
+        conn = get_connection()
+    try:
+        row = conn.execute(
+            "SELECT status, date_expiration, premium_depuis FROM utilisateurs WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+        if not row:
+            return {"succes": False, "message": "Utilisateur introuvable"}
+        status, expiration_brute, premium_depuis = row
+        now = datetime.now()
+        expiration = _parser_date(expiration_brute)
+        if action == "raccourcir":
+            if status != "premium" or expiration is None or expiration <= now:
+                return {"succes": False, "message": "Seul un abonnement Premium actif peut être raccourci"}
+            nouvelle = expiration - timedelta(days=jours)
+            nouveau_statut = "premium" if nouvelle > now else "free"
+            debut = premium_depuis if nouveau_statut == "premium" else premium_depuis
+        else:
+            nouvelle = (expiration if status == "premium" and expiration and expiration > now else now)
+            nouvelle += timedelta(days=jours)
+            nouveau_statut = "premium"
+            debut = premium_depuis if status == "premium" and expiration and expiration > now and premium_depuis else now.strftime("%Y-%m-%d %H:%M:%S")
+
+        expiration_txt = nouvelle.strftime("%Y-%m-%d %H:%M:%S")
+        cur = conn.execute(
+            "UPDATE utilisateurs SET status = ?, date_expiration = ?, premium_depuis = ? WHERE user_id = ?",
+            (nouveau_statut, expiration_txt, debut, user_id),
+        )
+        if cur.rowcount != 1:
+            return {"succes": False, "message": "Modification non appliquée"}
+        return {"succes": True, "ancienne_expiration": expiration_brute,
+                "date_expiration": expiration_txt, "status": nouveau_statut}
+    finally:
+        if owned:
+            conn.close()
+
+
 def est_premium(user_id):
     """Vérifie si un utilisateur est Premium (parsing robuste)."""
     try:

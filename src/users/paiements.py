@@ -7,6 +7,7 @@ Gestion des demandes de paiement et codes Premium.
 """
 
 import random
+import re
 import string
 
 from users.database import (
@@ -24,15 +25,28 @@ from core.utils.logs import log_info, log_error, log_warning
 # =========================================================
 # DEMANDES DE PAIEMENT
 # =========================================================
-def creer_demande_paiement(user_id, abonnement, montant, preuve_photo_id):
+def creer_demande_paiement(user_id, abonnement, montant, preuve_photo_id,
+                           operateur=None, reference_externe=None, numero_expediteur=None):
     """Crée une demande de paiement en attente. Retourne l'ID ou None."""
-    if not isinstance(user_id, int):
+    if (isinstance(user_id, bool) or not isinstance(user_id, int) or user_id <= 0
+            or not isinstance(abonnement, str) or not 1 <= len(abonnement) <= 64
+            or isinstance(montant, bool) or not isinstance(montant, int) or montant <= 0
+            or not isinstance(preuve_photo_id, str) or not 1 <= len(preuve_photo_id) <= 256):
         log_warning(
             message="user_id invalide pour creer_demande_paiement",
             module="PAIEMENTS",
             extra={"user_id": user_id},
         )
         return None
+    champs_mobile = (operateur, reference_externe, numero_expediteur)
+    if any(champ is not None for champ in champs_mobile):
+        if (operateur not in {"airtel", "m-pesa", "orange"}
+                or not isinstance(reference_externe, str)
+                or not re.fullmatch(r"[A-Za-z0-9._/-]{1,128}", reference_externe)
+                or not isinstance(numero_expediteur, str)
+                or not re.fullmatch(r"\+?[0-9]{7,15}", numero_expediteur)):
+            log_warning("Métadonnées Mobile Money invalides", "PAIEMENTS", extra={"user_id": user_id})
+            return None
 
     try:
         conn = get_connection()
@@ -40,10 +54,10 @@ def creer_demande_paiement(user_id, abonnement, montant, preuve_photo_id):
             conn.execute(
                 """
                 INSERT INTO paiements_attente
-                (user_id, abonnement, montant, preuve_photo_id)
-                VALUES (?, ?, ?, ?)
+                (user_id, abonnement, montant, preuve_photo_id, operateur, reference_externe, numero_expediteur)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                (user_id, abonnement, montant, preuve_photo_id),
+                (user_id, abonnement, montant, preuve_photo_id, operateur, reference_externe, numero_expediteur),
             )
             conn.commit()
             row = conn.execute("SELECT last_insert_rowid()").fetchone()
@@ -257,6 +271,35 @@ def compter_demandes_en_attente():
         db_context={"table": "paiements_attente", "operation": "count"},
     )
     return row[0] if row else 0
+
+
+def lister_paiements_utilisateur(user_id, limite=50):
+    """Retourne un historique borné, composé uniquement de champs existants."""
+    if (isinstance(user_id, bool) or not isinstance(user_id, int) or user_id <= 0
+            or isinstance(limite, bool) or not isinstance(limite, int) or not 1 <= limite <= 100):
+        return []
+    conn = None
+    try:
+        conn = get_connection()
+        colonnes = {row[1] for row in conn.execute("PRAGMA table_info(paiements_attente)").fetchall()}
+        champs = ["id", "abonnement", "montant", "statut", "date_demande", "date_validation",
+                  "preuve_photo_id", "admin_id"]
+        champs.extend(nom for nom in ("operateur", "reference_externe", "numero_expediteur") if nom in colonnes)
+        rows = conn.execute(
+            f"SELECT {', '.join(champs)} FROM paiements_attente WHERE user_id = ? ORDER BY id DESC LIMIT ?",
+            (user_id, limite),
+        ).fetchall()
+        return [dict(zip(champs, row, strict=True)) for row in rows]
+    except Exception as exc:
+        log_error("Impossible de lire l'historique des paiements", "PAIEMENTS", exception=exc,
+                  extra={"user_id": user_id})
+        return None
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 # =========================================================
