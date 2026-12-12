@@ -29,6 +29,7 @@ def get_detail_tables():
         "codes_premium", "logs_admin", "resultats_pronostics",
         "sessions_pronostic", "fonctionnalites_actives", "bankroll",
         "equipes_favorites", "codes_promo", "codes_promo_campaignes",
+        "codes_premium_utilisations",
     ]
     resultats = []
     for table in tables:
@@ -329,7 +330,19 @@ def initialiser_tables():
                     utilise INTEGER DEFAULT 0,
                     utilise_par INTEGER,
                     date_creation TEXT DEFAULT CURRENT_TIMESTAMP,
-                    date_utilisation TEXT
+                    date_utilisation TEXT,
+                    limite_utilisation INTEGER DEFAULT 1,
+                    utilisations INTEGER DEFAULT 0,
+                    date_expiration TEXT,
+                    utilisateur_cible INTEGER
+                )
+            """,
+            "codes_premium_utilisations": """
+                CREATE TABLE IF NOT EXISTS codes_premium_utilisations (
+                    code TEXT NOT NULL,
+                    user_id INTEGER NOT NULL,
+                    date_utilisation TEXT DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (code, user_id)
                 )
             """,
             "resultats_pronostics": """
@@ -417,6 +430,11 @@ def initialiser_tables():
         _ajouter_colonnes_manquantes(conn, "codes_promo", {
             "jours_premium": "INTEGER DEFAULT 1", "campaign_id": "INTEGER", "date_expiration": "TEXT",
         })
+        _ajouter_colonnes_manquantes(conn, "codes_premium", {
+            "limite_utilisation": "INTEGER DEFAULT 1", "utilisations": "INTEGER DEFAULT 0",
+            "date_expiration": "TEXT", "utilisateur_cible": "INTEGER",
+        })
+        conn.execute("UPDATE codes_premium SET utilisations = 1 WHERE utilise = 1 AND COALESCE(utilisations, 0) = 0")
         conn.execute("""CREATE UNIQUE INDEX IF NOT EXISTS ux_paiements_reference_operateur
             ON paiements_attente(operateur, reference_externe)
             WHERE operateur IS NOT NULL AND operateur != ''

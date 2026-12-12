@@ -13,6 +13,7 @@ externe critique.
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 import os
@@ -40,6 +41,10 @@ def _est_admin(administrateur_id: int | None) -> bool:
         return bool(est_administrateur(administrateur_id))
     except Exception:
         return False
+
+
+def _empreinte_code(code: str) -> str:
+    return hashlib.sha256(code.encode("utf-8")).hexdigest()[:12]
 
 
 # ---------------------------------------------------------------------------
@@ -527,7 +532,27 @@ def rapport_campagnes_codes(administrateur_id: int | None = None) -> dict[str, A
 # ---------------------------------------------------------------------------
 # 101 - Codes Usage Unique / Multi-Usage
 # ---------------------------------------------------------------------------
-def creer_code_usage(code: str, usage_max: int = 1, utilisateur_cible: int | None = None) -> dict[str, Any]:
+def _assurer_schema_codes_premium(conn) -> None:
+    """Applique les migrations minimales des codes sur une connexion existante."""
+    conn.execute("""CREATE TABLE IF NOT EXISTS codes_premium (
+        code TEXT PRIMARY KEY, jours INTEGER, utilise INTEGER DEFAULT 0, utilise_par INTEGER,
+        date_creation TEXT DEFAULT CURRENT_TIMESTAMP, date_utilisation TEXT,
+        limite_utilisation INTEGER DEFAULT 1, utilisations INTEGER DEFAULT 0,
+        date_expiration TEXT, utilisateur_cible INTEGER)""")
+    colonnes = {row[1] for row in conn.execute("PRAGMA table_info(codes_premium)").fetchall()}
+    ajouts = {"limite_utilisation": "INTEGER DEFAULT 1", "utilisations": "INTEGER DEFAULT 0",
+              "date_expiration": "TEXT", "utilisateur_cible": "INTEGER"}
+    for nom, definition in ajouts.items():
+        if nom not in colonnes:
+            conn.execute(f"ALTER TABLE codes_premium ADD COLUMN {nom} {definition}")
+    conn.execute("UPDATE codes_premium SET utilisations = 1 WHERE utilise = 1 AND COALESCE(utilisations, 0) = 0")
+    conn.execute("""CREATE TABLE IF NOT EXISTS codes_premium_utilisations (
+        code TEXT NOT NULL, user_id INTEGER NOT NULL,
+        date_utilisation TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (code, user_id))""")
+
+
+def creer_code_usage(code: str, usage_max: int = 1, utilisateur_cible: int | None = None,
+                     jours: int = 30, administrateur_id: int | None = None) -> dict[str, Any]:
     """Crée un code promo avec nombre d'usages limité.
 
     Args:
@@ -538,24 +563,56 @@ def creer_code_usage(code: str, usage_max: int = 1, utilisateur_cible: int | Non
     Returns:
         Dictionnaire {succes, code, usage_max}.
     """
+    import re
+    code = code.strip().upper() if isinstance(code, str) else ""
+    if not _est_admin(administrateur_id):
+        return {"succes": False, "message": "Accès réservé aux administrateurs"}
+    if (not re.fullmatch(r"[A-Z0-9][A-Z0-9_-]{2,63}", code)
+            or isinstance(usage_max, bool) or not isinstance(usage_max, int) or not 1 <= usage_max <= 50
+            or isinstance(jours, bool) or not isinstance(jours, int) or not 1 <= jours <= 365
+            or (utilisateur_cible is not None and (isinstance(utilisateur_cible, bool)
+                or not isinstance(utilisateur_cible, int) or utilisateur_cible <= 0))):
+        return {"succes": False, "message": "Code, durée, limite (1–50) ou cible invalide"}
+    conn = None
     try:
-        log_info(f"Création code '{code}' usage_max={usage_max}", "ADMINISTRATION")
-        return {
-            "succes": True,
-            "code": code,
-            "usage_max": usage_max,
-            "utilisateur_cible": utilisateur_cible,
-            "message": "Code créé avec succès",
-        }
+        conn = get_connection()
+        conn.execute("BEGIN")
+        _assurer_schema_codes_premium(conn)
+        cursor = conn.execute(
+            """INSERT INTO codes_premium
+               (code, jours, limite_utilisation, utilisations, utilisateur_cible)
+               VALUES (?, ?, ?, 0, ?) ON CONFLICT(code) DO NOTHING""",
+            (code, jours, usage_max, utilisateur_cible),
+        )
+        if cursor.rowcount != 1:
+            conn.rollback()
+            return {"succes": False, "message": "Ce code existe déjà"}
+        conn.execute("INSERT INTO logs_admin (admin_id, action, details) VALUES (?, 'creer_code_usage', ?)",
+                     (administrateur_id, f"code_fingerprint={_empreinte_code(code)}; limite={usage_max}; cible={utilisateur_cible}; jours={jours}"))
+        conn.commit()
+        log_info("Code Premium multi-usage créé", "ADMINISTRATION",
+                 extra={"admin_id": administrateur_id, "usage_max": usage_max})
+        return {"succes": True, "code": code, "usage_max": usage_max,
+                "utilisateur_cible": utilisateur_cible, "jours": jours,
+                "message": "Code créé avec succès"}
     except Exception as e:
+        if conn is not None:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
         log_error("Erreur création code usage", "ADMINISTRATION", exception=e)
-        return {"succes": False, "message": str(e)}
+        return {"succes": False, "message": "Création du code impossible"}
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 # ---------------------------------------------------------------------------
 # 102 - Codes avec Date d'Expiration
 # ---------------------------------------------------------------------------
-def creer_code_expiration(code: str, date_expiration: str) -> dict[str, Any]:
+def creer_code_expiration(code: str, date_expiration: str | None = None,
+                          jours: int = 30, administrateur_id: int | None = None) -> dict[str, Any]:
     """Crée un code promo avec date d'expiration.
 
     Args:
@@ -565,104 +622,105 @@ def creer_code_expiration(code: str, date_expiration: str) -> dict[str, Any]:
     Returns:
         Dictionnaire {succes, code, date_expiration, valide}.
     """
+    import re
+    code = code.strip().upper() if isinstance(code, str) else ""
+    if not _est_admin(administrateur_id):
+        return {"succes": False, "message": "Accès réservé aux administrateurs"}
+    if not re.fullmatch(r"[A-Z0-9][A-Z0-9_-]{2,63}", code):
+        return {"succes": False, "message": "Format de code invalide"}
+    if isinstance(jours, bool) or not isinstance(jours, int) or not 1 <= jours <= 365:
+        return {"succes": False, "message": "Durée Premium invalide (1–365 jours)"}
     try:
-        exp = datetime.strptime(date_expiration, "%Y-%m-%d").date()
         aujourd_hui = datetime.now(TZ_KINSHASA).date()
-        valide = exp > aujourd_hui
-        log_info(f"Code '{code}' expirant le {date_expiration}, valide={valide}", "ADMINISTRATION")
-        return {
-            "succes": True,
-            "code": code,
-            "date_expiration": date_expiration,
-            "valide": valide,
-            "message": "Code créé avec date d'expiration",
-        }
+        exp = (datetime.strptime(date_expiration, "%Y-%m-%d").date()
+               if date_expiration else aujourd_hui + timedelta(days=7))
+        if exp <= aujourd_hui or exp > aujourd_hui + timedelta(days=365):
+            return {"succes": False, "message": "La date doit être dans les 1 à 365 prochains jours"}
+        conn = get_connection()
+        try:
+            conn.execute("BEGIN")
+            _assurer_schema_codes_premium(conn)
+            inserted = conn.execute(
+                """INSERT INTO codes_premium
+                   (code, jours, limite_utilisation, utilisations, date_expiration)
+                   VALUES (?, ?, 1, 0, ?) ON CONFLICT(code) DO NOTHING""",
+                (code, jours, exp.isoformat()),
+            )
+            if inserted.rowcount != 1:
+                conn.rollback()
+                return {"succes": False, "message": "Ce code existe déjà"}
+            conn.execute("INSERT INTO logs_admin (admin_id, action, details) VALUES (?, 'creer_code_expiration', ?)",
+                         (administrateur_id, f"code_fingerprint={_empreinte_code(code)}; expiration={exp.isoformat()}; jours={jours}"))
+            conn.commit()
+        finally:
+            conn.close()
+        log_info("Code Premium avec expiration créé", "ADMINISTRATION", extra={"admin_id": administrateur_id})
+        return {"succes": True, "code": code, "date_expiration": exp.isoformat(),
+                "valide": True, "message": "Code créé; invalide après la date d'expiration"}
     except Exception as e:
         log_error("Erreur création code expiration", "ADMINISTRATION", exception=e)
-        return {"succes": False, "message": str(e)}
+        return {"succes": False, "message": "Création du code expirant impossible"}
 
 
 # ---------------------------------------------------------------------------
 # 103 - Tableau de Bord Revenus
 # ---------------------------------------------------------------------------
-def tableau_bord_revenus(periode: str = "mensuel") -> dict[str, Any]:
-    """Génère un tableau de bord des revenus.
-
-    Args:
-        periode: "journalier", "hebdomadaire", "mensuel".
-
-    Returns:
-        Dictionnaire {succes, revenus, periode}.
-    """
+def tableau_bord_revenus(periode: str = "mensuel", administrateur_id: int | None = None) -> dict[str, Any]:
+    """Retourne les montants encaissés et les ventilations par opérateur et abonnement."""
+    if not _est_admin(administrateur_id):
+        return {"succes": False, "message": "Accès réservé aux administrateurs", "periode": periode, "revenus": {}}
     try:
         from users.paiements import revenus_par_periode
-        revenus = revenus_par_periode(periode) or {}
-        log_info(f"Tableau bord revenus ({periode})", "ADMINISTRATION")
-        return {
-            "succes": True,
-            "periode": periode,
-            "revenus": revenus,
-            "total": revenus.get("total", 0),
-        }
+        revenus = revenus_par_periode(periode)
+        if revenus is None:
+            return {"succes": False, "message": "Période invalide ou données indisponibles", "periode": periode, "revenus": {}}
+        return {"succes": True, "periode": periode, "revenus": revenus, "total": revenus["total"]}
     except Exception as e:
         log_error("Erreur tableau bord revenus", "ADMINISTRATION", exception=e)
-        return {"succes": False, "message": str(e), "periode": periode, "revenus": {}, "total": 0}
+        return {"succes": False, "message": "Tableau de revenus indisponible", "periode": periode, "revenus": {}, "total": 0}
 
 
 # ---------------------------------------------------------------------------
 # 104 - Graphique Croissance Abonnés
 # ---------------------------------------------------------------------------
-def croissance_abonnes(periode: str = "mensuel") -> dict[str, Any]:
-    """Données de croissance des abonnés pour graphique.
-
-    Args:
-        periode: "journalier", "hebdomadaire", "mensuel".
-
-    Returns:
-        Dictionnaire {succes, donnees, periode}.
-    """
+def croissance_abonnes(periode: str = "mensuel", administrateur_id: int | None = None) -> dict[str, Any]:
+    """Retourne la série locale; le churn historique est un proxy d'expiration."""
+    if not _est_admin(administrateur_id):
+        return {"succes": False, "message": "Accès réservé aux administrateurs", "periode": periode, "donnees": []}
     try:
         from users.account_base import abonnes_par_periode
-        donnees = abonnes_par_periode(periode) or []
-        log_info(f"Croissance abonnés ({periode}) : {len(donnees)} point(s)", "ADMINISTRATION")
-        return {
-            "succes": True,
-            "periode": periode,
-            "donnees": donnees,
-            "points": len(donnees),
-        }
+        donnees = abonnes_par_periode(periode)
+        if donnees is None:
+            return {"succes": False, "message": "Période invalide ou données indisponibles", "periode": periode, "donnees": []}
+        return {"succes": True, "periode": periode, "donnees": donnees, "points": len(donnees),
+                "metrique": "Le churn est estimé depuis les dates d'expiration encore présentes en base."}
     except Exception as e:
         log_error("Erreur croissance abonnés", "ADMINISTRATION", exception=e)
-        return {"succes": False, "message": str(e), "periode": periode, "donnees": []}
+        return {"succes": False, "message": "Données de croissance indisponibles", "periode": periode, "donnees": []}
 
 
 # ---------------------------------------------------------------------------
 # 105 - Taux de Conversion Gratuit -> Premium
 # ---------------------------------------------------------------------------
-def taux_conversion_gratuit_premium() -> dict[str, Any]:
-    """Calcule le taux de conversion gratuit vers Premium.
-
-    Returns:
-        Dictionnaire {succes, taux, total_gratuit, total_premium}.
-    """
+def taux_conversion_gratuit_premium(administrateur_id: int | None = None) -> dict[str, Any]:
+    """Mesure la part Premium active parmi les comptes; l'essai passé n'est pas tracé."""
+    if not _est_admin(administrateur_id):
+        return {"succes": False, "message": "Accès réservé aux administrateurs"}
     try:
         from users.account_base import compter_utilisateurs_par_statut
-        stats = compter_utilisateurs_par_statut() or {}
-        gratuit = stats.get("gratuit", 0)
-        premium = stats.get("premium", 0)
-        total = gratuit + premium
-        taux = round((premium / total * 100), 2) if total else 0.0
-        log_info(f"Taux conversion gratuit->Premium : {taux}%", "ADMINISTRATION")
-        return {
-            "succes": True,
-            "taux": taux,
-            "total_gratuit": gratuit,
-            "total_premium": premium,
-            "total": total,
-        }
+        stats = compter_utilisateurs_par_statut()
+        if stats is None:
+            return {"succes": False, "message": "Statistiques utilisateurs indisponibles", "taux": 0.0}
+        gratuit = stats["gratuit"]
+        premium = stats["premium"]
+        total = stats["total"]
+        taux = round(premium / total * 100, 2) if total else 0.0
+        return {"succes": True, "taux": taux, "total_gratuit": gratuit,
+                "total_premium": premium, "total": total,
+                "metrique": "part actuelle des comptes Premium; la conversion historique après essai n'est pas stockée"}
     except Exception as e:
         log_error("Erreur taux conversion", "ADMINISTRATION", exception=e)
-        return {"succes": False, "message": str(e), "taux": 0.0}
+        return {"succes": False, "message": "Taux de conversion indisponible", "taux": 0.0}
 
 
 # ---------------------------------------------------------------------------

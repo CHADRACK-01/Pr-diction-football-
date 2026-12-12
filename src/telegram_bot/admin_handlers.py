@@ -12,6 +12,7 @@ import telebot
 import io
 import csv
 import threading
+from datetime import datetime
 
 from users import est_administrateur, compter_codes_disponibles, get_liste_utilisateurs
 from telegram_bot.admin.menus import (
@@ -162,6 +163,133 @@ def enregistrer_admin_handlers(bot):
             for c in resultat["campagnes"]
         )
         bot.reply_to(message, _texte_telegram("\n".join(lignes)))
+
+    @bot.message_handler(commands=["creer_code_usage"])
+    def cmd_creer_code_usage(message):
+        if not _admin_requis(message):
+            return
+        args = (message.text or "").split()
+        if len(args) not in (4, 5):
+            bot.reply_to(message, "Usage : /creer_code_usage CODE USAGES_MAX JOURS [ID_CIBLE]")
+            return
+        try:
+            usage_max, jours = int(args[2]), int(args[3])
+            cible = int(args[4]) if len(args) == 5 else None
+        except ValueError:
+            bot.reply_to(message, "Usages, jours et cible doivent être des entiers.")
+            return
+        from core.administration.admin_outils import creer_code_usage
+        resultat = creer_code_usage(args[1], usage_max, cible, jours, message.from_user.id)
+        bot.reply_to(message, resultat.get("message", "Création impossible") +
+                     (f" — code {resultat['code']} ({resultat['usage_max']} utilisation(s))" if resultat.get("succes") else ""))
+
+    @bot.message_handler(commands=["creer_code_expiration"])
+    def cmd_creer_code_expiration(message):
+        if not _admin_requis(message):
+            return
+        args = (message.text or "").split()
+        if len(args) not in (2, 3, 4):
+            bot.reply_to(message, "Usage : /creer_code_expiration CODE [JOURS_VALIDITE=7] [JOURS_PREMIUM=30]")
+            return
+        try:
+            from datetime import timedelta
+            from core.administration.admin_outils import TZ_KINSHASA, creer_code_expiration
+            validite = int(args[2]) if len(args) >= 3 else 7
+            jours = int(args[3]) if len(args) == 4 else 30
+            expiration = (datetime.now(TZ_KINSHASA).date() + timedelta(days=validite)).isoformat()
+            resultat = creer_code_expiration(args[1], expiration, jours, message.from_user.id)
+        except ValueError:
+            bot.reply_to(message, "Les durées doivent être des entiers.")
+            return
+        texte = resultat.get("message", "Création impossible")
+        if resultat.get("succes"):
+            texte += f" — expiration {resultat['date_expiration']}, {jours} jour(s) Premium"
+        bot.reply_to(message, texte)
+
+    @bot.message_handler(commands=["tableau_revenus"])
+    def cmd_tableau_revenus(message):
+        if not _admin_requis(message):
+            return
+        args = (message.text or "").split()
+        alias = {"jour": "journalier", "semaine": "hebdomadaire", "mois": "mensuel"}
+        periode = alias.get(args[1].lower(), args[1].lower()) if len(args) == 2 else "mensuel"
+        if len(args) > 2:
+            bot.reply_to(message, "Usage : /tableau_revenus [jour|semaine|mois]")
+            return
+        from core.administration.admin_outils import tableau_bord_revenus
+        resultat = tableau_bord_revenus(periode, message.from_user.id)
+        if not resultat.get("succes"):
+            bot.reply_to(message, resultat.get("message", "Revenus indisponibles"))
+            return
+        revenus = resultat["revenus"]
+        lignes = [f"Revenus validés — {periode} : {revenus['total']:,} CDF / {revenus['nombre_paiements']} paiement(s)".replace(",", " "), "Par opérateur:"]
+        lignes.extend(f"• {x['nom']} : {x['total']:,} CDF ({x['nombre']})".replace(",", " ") for x in revenus["par_operateur"])
+        lignes.append("Par abonnement:")
+        lignes.extend(f"• {x['nom']} : {x['total']:,} CDF ({x['nombre']})".replace(",", " ") for x in revenus["par_abonnement"])
+        bot.reply_to(message, _texte_telegram("\n".join(lignes)))
+
+    @bot.message_handler(commands=["croissance_abonnes"])
+    def cmd_croissance_abonnes(message):
+        if not _admin_requis(message):
+            return
+        args = (message.text or "").split()
+        alias = {"jour": "journalier", "semaine": "hebdomadaire", "mois": "mensuel"}
+        periode = alias.get(args[1].lower(), args[1].lower()) if len(args) == 2 else "mensuel"
+        if len(args) > 2:
+            bot.reply_to(message, "Usage : /croissance_abonnes [jour|semaine|mois]")
+            return
+        from core.administration.admin_outils import croissance_abonnes
+        resultat = croissance_abonnes(periode, message.from_user.id)
+        if not resultat.get("succes"):
+            bot.reply_to(message, resultat.get("message", "Croissance indisponible"))
+            return
+        try:
+            from PIL import Image, ImageDraw
+            from io import BytesIO
+            points = resultat["donnees"]
+            largeur, hauteur = 1000, 560
+            marge = 70
+            image = Image.new("RGB", (largeur, hauteur), "white")
+            dessin = ImageDraw.Draw(image)
+            dessin.text((marge, 20), f"Croissance des abonnés — {periode}", fill="#172b4d")
+            dessin.line((marge, hauteur - marge, largeur - 25, hauteur - marge), fill="#667085", width=2)
+            dessin.line((marge, 60, marge, hauteur - marge), fill="#667085", width=2)
+            series = [("Nouveaux", "nouveaux", "#2878b5"),
+                      ("Churn estimé", "churn_estime", "#d64545"),
+                      ("Premium actifs connus", "premium_actifs_connus", "#169b62")]
+            maximum = max([int(p[key]) for p in points for _, key, _ in series] + [1])
+            x0, x1, y0, y1 = marge + 8, largeur - 30, 70, hauteur - marge - 8
+            for index, (label, key, couleur) in enumerate(series):
+                coords = []
+                for i, point in enumerate(points):
+                    x = x0 + int((x1 - x0) * i / max(len(points) - 1, 1))
+                    y = y1 - int((y1 - y0) * int(point[key]) / maximum)
+                    coords.append((x, y))
+                if len(coords) > 1:
+                    dessin.line(coords, fill=couleur, width=4)
+                dessin.text((marge + index * 250, hauteur - 32), label, fill=couleur)
+            fichier = BytesIO()
+            image.save(fichier, format="PNG")
+            fichier.seek(0)
+            fichier.name = "croissance_abonnes.png"
+            bot.send_photo(message.chat.id, fichier,
+                           caption="Churn estimé depuis les dates d’expiration présentes; historique complet non stocké.")
+        except Exception as exc:
+            log_error("Échec du rendu graphique de croissance", "ADMIN", exception=exc)
+            bot.reply_to(message, "Graphique indisponible; consulte les métriques dans les journaux applicatifs.")
+
+    @bot.message_handler(commands=["taux_conversion"])
+    def cmd_taux_conversion(message):
+        if not _admin_requis(message):
+            return
+        from core.administration.admin_outils import taux_conversion_gratuit_premium
+        resultat = taux_conversion_gratuit_premium(message.from_user.id)
+        if not resultat.get("succes"):
+            bot.reply_to(message, resultat.get("message", "Taux indisponible"))
+            return
+        bot.reply_to(message,
+                     f"Premium actif : {resultat['taux']}% ({resultat['total_premium']}/{resultat['total']}). "
+                     "Ce ratio d’état actuel ne mesure pas les conversions après essai.")
 
     @bot.message_handler(commands=["dashboard_admin"])
     def cmd_dashboard_admin(message):

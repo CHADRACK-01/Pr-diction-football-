@@ -9,6 +9,8 @@ Gestion des demandes de paiement et codes Premium.
 import random
 import re
 import string
+import hashlib
+from datetime import datetime, timezone, timedelta
 
 from users.database import (
     db_execute,
@@ -20,6 +22,65 @@ from users.database import (
     get_connection,
 )
 from core.utils.logs import log_info, log_error, log_warning
+
+
+def _empreinte_code(code):
+    return hashlib.sha256(str(code).encode("utf-8")).hexdigest()[:12]
+
+
+def revenus_par_periode(periode="mensuel"):
+    """Agrège uniquement les paiements validés, en CDF, sur le fuseau de Kinshasa."""
+    if not isinstance(periode, str) or periode not in {"journalier", "hebdomadaire", "mensuel"}:
+        return None
+    aujourd_hui = datetime.now(timezone(timedelta(hours=1))).date()
+    if periode == "journalier":
+        debut = aujourd_hui
+    elif periode == "hebdomadaire":
+        debut = aujourd_hui - timedelta(days=aujourd_hui.weekday())
+    else:
+        debut = aujourd_hui.replace(day=1)
+    conn = None
+    try:
+        conn = get_connection()
+        rows = conn.execute(
+            """SELECT COUNT(*), COALESCE(SUM(montant), 0)
+               FROM paiements_attente
+               WHERE lower(statut) = 'valide'
+                 AND date(date_validation, '+1 hour') >= date(?)
+                 AND date(date_validation, '+1 hour') <= date(?)""",
+            (debut.isoformat(), aujourd_hui.isoformat()),
+        ).fetchone()
+        par_operateur = conn.execute(
+            """SELECT COALESCE(NULLIF(operateur, ''), 'non_renseigne'), COUNT(*), COALESCE(SUM(montant), 0)
+               FROM paiements_attente
+               WHERE lower(statut) = 'valide'
+                 AND date(date_validation, '+1 hour') >= date(?)
+                 AND date(date_validation, '+1 hour') <= date(?)
+               GROUP BY COALESCE(NULLIF(operateur, ''), 'non_renseigne')""", (debut.isoformat(), aujourd_hui.isoformat()),
+        ).fetchall()
+        par_abonnement = conn.execute(
+            """SELECT COALESCE(NULLIF(abonnement, ''), 'non_renseigne'), COUNT(*), COALESCE(SUM(montant), 0)
+               FROM paiements_attente
+               WHERE lower(statut) = 'valide'
+                 AND date(date_validation, '+1 hour') >= date(?)
+                 AND date(date_validation, '+1 hour') <= date(?)
+               GROUP BY COALESCE(NULLIF(abonnement, ''), 'non_renseigne')""", (debut.isoformat(), aujourd_hui.isoformat()),
+        ).fetchall()
+        return {
+            "periode": periode, "nombre_paiements": int(rows[0] or 0), "total": int(rows[1] or 0),
+            "devise": "CDF",
+            "par_operateur": [{"nom": r[0], "nombre": int(r[1]), "total": int(r[2])} for r in par_operateur],
+            "par_abonnement": [{"nom": r[0], "nombre": int(r[1]), "total": int(r[2])} for r in par_abonnement],
+        }
+    except Exception as exc:
+        log_error("Impossible d'agréger les revenus validés", "PAIEMENTS", exception=exc)
+        return None
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 # =========================================================
@@ -327,7 +388,7 @@ def _generer_code_unique(conn, jours, prefix="PREM", max_tentatives=10):
             log_warning(
                 message=f"Collision de code (tentative {tentative + 1}/{max_tentatives})",
                 module="PAIEMENTS",
-                extra={"code_preview": code[:10]},
+                extra={"code_fingerprint": _empreinte_code(code)},
             )
         except Exception as e:
             log_error(
@@ -357,7 +418,7 @@ def generer_code(jours, prefix="PREM"):
             log_info(
                 f"Code généré pour {jours}j",
                 "PAIEMENTS",
-                extra={"code": code, "jours": jours},
+                extra={"code_fingerprint": _empreinte_code(code), "jours": jours},
             )
         return code
     except Exception as e:
@@ -414,76 +475,75 @@ def utiliser_code(code, user_id):
 
     Retourne {"jours": N} si succès, {"erreur": "..."} sinon.
     """
-    if not code or not isinstance(code, str):
+    if (not isinstance(code, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{2,63}", code.strip())
+            or isinstance(user_id, bool) or not isinstance(user_id, int) or user_id <= 0):
         return {"erreur": "Code invalide"}
 
     code = code.strip().upper()
-
-    # 1. Vérification préliminaire (lecture seule)
+    conn = None
     try:
-        row = db_fetchone_strict(
-            "SELECT jours, utilise FROM codes_premium WHERE code = ?",
-            params=[code],
-            db_context={"table": "codes_premium", "operation": "check"},
+        conn = get_connection()
+        conn.execute("BEGIN")
+        row = conn.execute(
+            "SELECT jours, limite_utilisation, utilisations, date_expiration, utilisateur_cible "
+            "FROM codes_premium WHERE code = ?", (code,),
+        ).fetchone()
+        if not row:
+            conn.rollback()
+            return {"erreur": "Code introuvable"}
+        jours, limite, utilisations, expiration, cible = row
+        if cible is not None and int(cible) != user_id:
+            conn.rollback()
+            return {"erreur": "Ce code est réservé à un autre utilisateur"}
+        date_kinshasa = datetime.now(timezone(timedelta(hours=1))).date().isoformat()
+        if expiration and str(expiration)[:10] < date_kinshasa:
+            conn.rollback()
+            return {"erreur": "Code expiré"}
+        deja_utilise = conn.execute(
+            "SELECT 1 FROM codes_premium_utilisations WHERE code = ? AND user_id = ?", (code, user_id)
+        ).fetchone()
+        if deja_utilise:
+            conn.rollback()
+            return {"erreur": "Ce code a déjà été utilisé par ton compte"}
+        cursor = conn.execute(
+            """UPDATE codes_premium
+               SET utilisations = COALESCE(utilisations, 0) + 1,
+                   utilise = CASE WHEN COALESCE(utilisations, 0) + 1 >= limite_utilisation THEN 1 ELSE 0 END,
+                   utilise_par = CASE WHEN limite_utilisation = 1 THEN ? ELSE utilise_par END,
+                   date_utilisation = COALESCE(date_utilisation, CURRENT_TIMESTAMP)
+               WHERE code = ? AND COALESCE(utilisations, 0) < limite_utilisation
+                 AND (date_expiration IS NULL OR date(date_expiration) >= date('now', '+1 hour'))
+                 AND (utilisateur_cible IS NULL OR utilisateur_cible = ?)""",
+            (user_id, code, user_id),
         )
-    except DatabaseError:
-        # Panne DB : ne pas dire « code introuvable » à tort
+        if cursor.rowcount != 1:
+            conn.rollback()
+            return {"erreur": "Code épuisé ou expiré"}
+        conn.execute(
+            "INSERT INTO codes_premium_utilisations (code, user_id) VALUES (?, ?)", (code, user_id)
+        )
+        conn.commit()
+    except Exception as e:
+        if conn is not None:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        log_error("Erreur DB lors de l'utilisation d'un code", "PAIEMENTS", user_context={"user_id": user_id},
+                  extra={"code_fingerprint": _empreinte_code(code)}, exception=e)
         return {"erreur": "Erreur technique. Réessaie."}
-
-    if not row:
-        log_warning(
-            message="Code Premium introuvable",
-            module="PAIEMENTS",
-            user_context={"user_id": user_id},
-            extra={"code": code},
-        )
-        return {"erreur": "Code introuvable"}
-
-    jours, utilise = row
-    if utilise:
-        log_warning(
-            message="Code Premium déjà utilisé (vérif préliminaire)",
-            module="PAIEMENTS",
-            user_context={"user_id": user_id},
-            extra={"code": code},
-        )
-        return {"erreur": "Code déjà utilisé"}
-
-    # 2. UPDATE atomique : ne marque utilisé que si utilise=0
-    rowcount = db_execute(
-        """
-        UPDATE codes_premium
-        SET utilise = 1, utilise_par = ?, date_utilisation = CURRENT_TIMESTAMP
-        WHERE code = ? AND utilise = 0
-        """,
-        params=[user_id, code],
-        db_context={"table": "codes_premium", "operation": "utiliser"},
-    )
-
-    if rowcount is None:
-        log_error(
-            message="Erreur DB lors de l'utilisation du code",
-            module="PAIEMENTS",
-            user_context={"user_id": user_id},
-            extra={"code": code},
-        )
-        return {"erreur": "Erreur technique. Réessaie."}
-
-    if rowcount == 0:
-        # Race condition : un autre utilisateur a utilisé le code entre-temps
-        log_warning(
-            message="Code Premium déjà utilisé (race condition)",
-            module="PAIEMENTS",
-            user_context={"user_id": user_id},
-            extra={"code": code},
-        )
-        return {"erreur": "Code déjà utilisé"}
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
     log_info(
         f"Code Premium utilisé : +{jours}j pour {user_id}",
         "PAIEMENTS",
         user_context={"user_id": user_id},
-        extra={"code": code, "jours": jours},
+        extra={"code_fingerprint": _empreinte_code(code), "jours": jours},
     )
     return {"jours": jours}
 
@@ -495,34 +555,60 @@ def liberer_code(code, user_id):
     Annule la consommation effectuée par ``utiliser_code`` : le code redevient
     utilisable. Retourne True si la libération a eu lieu, False sinon.
     """
-    if not code or not isinstance(code, str):
+    if (not isinstance(code, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{2,63}", code.strip())
+            or isinstance(user_id, bool) or not isinstance(user_id, int) or user_id <= 0):
         return False
 
     code = code.strip().upper()
-    rowcount = db_execute(
-        """
-        UPDATE codes_premium
-        SET utilise = 0, utilise_par = NULL, date_utilisation = NULL
-        WHERE code = ? AND utilise = 1
-        """,
-        params=[code],
-        db_context={"table": "codes_premium", "operation": "liberer"},
-    )
-
-    if not rowcount:
-        log_warning(
-            message="Libération impossible (code introuvable ou déjà disponible)",
-            module="PAIEMENTS",
-            user_context={"user_id": user_id},
-            extra={"code": code},
+    conn = None
+    try:
+        conn = get_connection()
+        conn.execute("BEGIN")
+        cursor = conn.execute(
+            "DELETE FROM codes_premium_utilisations WHERE code = ? AND user_id = ?", (code, user_id)
         )
+        if cursor.rowcount:
+            conn.execute(
+                """UPDATE codes_premium SET utilisations = MAX(COALESCE(utilisations, 0) - 1, 0),
+                       utilise = CASE WHEN MAX(COALESCE(utilisations, 0) - 1, 0) >= limite_utilisation THEN 1 ELSE 0 END,
+                       utilise_par = CASE WHEN limite_utilisation = 1 THEN NULL ELSE utilise_par END,
+                       date_utilisation = CASE WHEN MAX(COALESCE(utilisations, 0) - 1, 0) = 0 THEN NULL ELSE date_utilisation END
+                   WHERE code = ?""", (code,),
+            )
+        else:
+            # Compatibilité : codes antérieurs à la table des utilisations.
+            cursor = conn.execute(
+                """UPDATE codes_premium SET utilise = 0, utilisations = 0,
+                       utilise_par = NULL, date_utilisation = NULL
+                   WHERE code = ? AND utilise = 1 AND utilise_par = ?""", (code, user_id),
+            )
+        if cursor.rowcount != 1:
+            conn.rollback()
+            log_warning("Libération impossible (usage introuvable)", "PAIEMENTS",
+                        user_context={"user_id": user_id}, extra={"code_fingerprint": _empreinte_code(code)})
+            return False
+        conn.commit()
+    except Exception as e:
+        if conn is not None:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        log_error("Échec de libération d'un code", "PAIEMENTS", exception=e,
+                  user_context={"user_id": user_id}, extra={"code_fingerprint": _empreinte_code(code)})
         return False
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
     log_info(
-        f"Code Premium libéré : {code}",
+        "Code Premium libéré",
         "PAIEMENTS",
         user_context={"user_id": user_id},
-        extra={"code": code},
+        extra={"code_fingerprint": _empreinte_code(code)},
     )
     return True
 
@@ -536,6 +622,7 @@ def get_codes_disponibles(limite=50):
             """
             SELECT * FROM codes_premium
             WHERE utilise = 0
+              AND (date_expiration IS NULL OR date(date_expiration) >= date('now', '+1 hour'))
             ORDER BY date_creation DESC
             LIMIT ?
             """,

@@ -16,6 +16,7 @@ from users.database import (
     db_fetchone,
     db_fetchone_dict_strict,
     db_fetchone_strict,
+    get_connection,
 )
 
 # =========================================================
@@ -98,6 +99,74 @@ def get_user_status(user_id):
     if not info:
         return "free", None
     return info.get("status", "free"), info.get("date_expiration")
+
+
+def compter_utilisateurs_par_statut():
+    """Compte les comptes et Premium actifs à l'instant de la requête."""
+    conn = None
+    try:
+        conn = get_connection()
+        total = conn.execute("SELECT COUNT(*) FROM utilisateurs").fetchone()[0]
+        premium = conn.execute(
+            """SELECT COUNT(*) FROM utilisateurs
+               WHERE lower(status) = 'premium'
+                 AND datetime(date_expiration) > datetime('now', '+1 hour')"""
+        ).fetchone()[0]
+        gratuit = conn.execute(
+            "SELECT COUNT(*) FROM utilisateurs WHERE lower(COALESCE(status, 'free')) = 'free'"
+        ).fetchone()[0]
+        return {"total": int(total or 0), "premium": int(premium or 0),
+                "gratuit": int(gratuit or 0), "expire": max(int(total or 0) - int(premium or 0) - int(gratuit or 0), 0)}
+    except Exception as exc:
+        log_error("Impossible de compter les comptes par statut", "ACCOUNTS", exception=exc)
+        return None
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def abonnes_par_periode(periode="mensuel"):
+    """Retourne une série quotidienne (inscriptions et Premium connus) pour 7/30/90 jours.
+
+    La base ne conserve pas les transitions historiques Premium. Le churn retourné
+    est donc un proxy calculé depuis les dates d'expiration encore présentes.
+    """
+    fenetres = {"journalier": 7, "hebdomadaire": 30, "mensuel": 90}
+    if not isinstance(periode, str) or periode not in fenetres:
+        return None
+    from datetime import timedelta, timezone
+
+    aujourd_hui = datetime.now(timezone(timedelta(hours=1))).date()
+    debut = aujourd_hui - timedelta(days=fenetres[periode] - 1)
+    conn = None
+    try:
+        conn = get_connection()
+        comptes = conn.execute(
+            """SELECT date(date_inscription), date(date_expiration), lower(COALESCE(status, 'free')),
+                      date(premium_depuis)
+               FROM utilisateurs"""
+        ).fetchall()
+        serie = []
+        for offset in range(fenetres[periode]):
+            jour = debut + timedelta(days=offset)
+            jour_txt = jour.isoformat()
+            nouveaux = sum(1 for r in comptes if r[0] == jour_txt)
+            expirations = sum(1 for r in comptes if r[1] == jour_txt and r[2] != "premium")
+            premium_actifs_connus = sum(
+                1 for r in comptes if r[2] == "premium" and r[3] and r[3] <= jour_txt
+                and r[1] and r[1] >= jour_txt
+            )
+            inscrits_cumules = sum(1 for r in comptes if r[0] and r[0] <= jour_txt)
+            serie.append({"jour": jour_txt, "nouveaux": nouveaux,
+                          "churn_estime": expirations, "comptes_inscrits_cumules": inscrits_cumules,
+                          "premium_actifs_connus": premium_actifs_connus})
+        return serie
+    except Exception as exc:
+        log_error("Impossible de calculer la croissance des abonnés", "ACCOUNTS", exception=exc)
+        return None
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 def _lire_info_strict(user_id):

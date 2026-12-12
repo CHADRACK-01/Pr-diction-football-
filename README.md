@@ -223,6 +223,8 @@ La vérification appelle `POST <API_URL>/verify` sur HTTPS et transmet `montant`
 
 Commandes d’administration ajoutées : `/modifier_abonnement ID prolonger|raccourcir JOURS`, `/historique_paiements ID`, `/generer_codes_masse 100|500|1000 PREFIXE JOURS`, `/creer_campagne_codes NOM QUANTITE REMISE_PCT` et `/rapport_campagnes_codes`. Le rapport campagne compte les utilisations de codes, pas les ventes encaissées.
 
+Fonctionnalités 101–105 : `/creer_code_usage CODE USAGES_MAX JOURS [ID_CIBLE]` crée un code Premium à usage unique ou multiple (limite de 50 comptes); `/creer_code_expiration CODE [JOURS_VALIDITE=7] [JOURS_PREMIUM=30]` crée un code expirant; `/tableau_revenus [jour|semaine|mois]` ventile les paiements validés par opérateur et abonnement; `/croissance_abonnes [jour|semaine|mois]` envoie un graphique; `/taux_conversion` affiche la part des comptes Premium actifs. Les données de churn et de conversion historique ne sont pas stockées par l’ancien modèle; elles sont indiquées comme estimatives ou partielles.
+
 L’historique personnel des pronostics reste temporairement désactivé : les enregistrements historiques ne stockent pas l’identifiant Telegram de leur propriétaire. Ne pas afficher les anciennes lignes globales comme données personnelles ; la réactivation exige une migration avec attribution propriétaire fiable.
 
 ## Lancement
