@@ -33,6 +33,7 @@ MODULES_CIBLES_PAR_GROUPE = {
     "Paiement": "core.payments.fonctionnalites_dediees",
     "Administration": "core.administration.fonctionnalites_dediees",
     "Sécurité": "core.securite.fonctionnalites_dediees",
+    "Extension 138-274": "core.catalog.extension_138_274",
 }
 MODULE_CIBLE_PAR_DEFAUT = "core.fonctionnalites_dediees"
 

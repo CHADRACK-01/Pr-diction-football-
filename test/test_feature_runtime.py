@@ -81,8 +81,8 @@ def test_runtime_does_not_report_partial_provider_adapter_as_complete(monkeypatc
 
 
 def test_runtime_reports_partial_feature_implementation(monkeypatch):
-    monkeypatch.setenv("FEATURE_151_ENABLED", "true")
-    result = runtime_700.executer_fonctionnalite(151)
+    monkeypatch.setenv("FEATURE_200_ENABLED", "true")
+    result = runtime_700.executer_fonctionnalite(200)
 
     assert result["etat"] == "implementation_partielle"
     assert result["implementation_callable"] is True

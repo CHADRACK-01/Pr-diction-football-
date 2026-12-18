@@ -12,6 +12,14 @@ seule une partie dispose d'une implémentation réelle. Les autres retombent sur
 cinq fonctions génériques via `_PARTIAL_FALLBACK_RANGES`, ce qui affiche
 « partielle » pour des fonctionnalités non codées.
 
+## Avancement
+
+- Tranche 1 — Socle outillage : terminée.
+- Tranche 2 — Extension 138-274 : terminée, 15 identifiants disposent désormais
+d'une implémentation dédiée (140, 141, 142, 143, 144, 147, 148, 151, 152, 153,
+154, 155, 156, 157, 158) dans `src/core/catalog/extension_138_274.py`.
+- Total des fonctionnalités sans implémentation dédiée : 165.
+
 ## Outil de mesure
 
 `scripts/plan_integration_catalogue.py` est un outil de lecture seule qui expose :
