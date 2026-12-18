@@ -3687,6 +3687,117 @@ _PARTIAL_FALLBACK_RANGES: tuple[tuple[int, int, str, str, str], ...] = (
     (625, 700, "core.administration.audit", "lancer_audit_complet", "Contrôle local partiel; l'automatisation dédiée reste à finaliser."),
 )
 
+
+FEATURE_IMPL.update(
+    {
+        "140": {
+            "impl_module": "core.catalog.extension_138_274",
+            "impl_function": "creer_campagne_promo",
+            "dependances_externes": [],
+            "statut_impl": "complete",
+            "note": "Création locale d'une campagne promotionnelle revendeur.",
+        },
+        "141": {
+            "impl_module": "core.catalog.extension_138_274",
+            "impl_function": "gerer_revendeur",
+            "dependances_externes": [],
+            "statut_impl": "complete",
+            "note": "Gestion locale des revendeurs et de leurs statuts.",
+        },
+        "142": {
+            "impl_module": "core.catalog.extension_138_274",
+            "impl_function": "calculer_revenus_revendeur",
+            "dependances_externes": [],
+            "statut_impl": "complete",
+            "note": "Calcul local des revenus et commissions revendeur.",
+        },
+        "143": {
+            "impl_module": "core.catalog.extension_138_274",
+            "impl_function": "tableau_bord_revendeur",
+            "dependances_externes": [],
+            "statut_impl": "complete",
+            "note": "Tableau de bord dédié à l'activité revendeur.",
+        },
+        "144": {
+            "impl_module": "core.catalog.extension_138_274",
+            "impl_function": "bannir_utilisateur",
+            "dependances_externes": [],
+            "statut_impl": "complete",
+            "note": "Action administrative de bannissement d'un utilisateur.",
+        },
+        "147": {
+            "impl_module": "core.catalog.extension_138_274",
+            "impl_function": "blacklister_utilisateur",
+            "dependances_externes": [],
+            "statut_impl": "complete",
+            "note": "Blacklist locale d'un utilisateur, numéro ou appareil.",
+        },
+        "148": {
+            "impl_module": "core.catalog.extension_138_274",
+            "impl_function": "utilisateur_blackliste",
+            "dependances_externes": [],
+            "statut_impl": "complete",
+            "note": "Vérification locale des limites de blacklist.",
+        },
+        "151": {
+            "impl_module": "core.catalog.extension_138_274",
+            "impl_function": "configurer_acces_admin",
+            "dependances_externes": [],
+            "statut_impl": "complete",
+            "note": "Configuration locale des accès administrateur.",
+        },
+        "152": {
+            "impl_module": "core.catalog.extension_138_274",
+            "impl_function": "creer_session_admin",
+            "dependances_externes": [],
+            "statut_impl": "complete",
+            "note": "Création locale d'une session administrateur.",
+        },
+        "153": {
+            "impl_module": "core.catalog.extension_138_274",
+            "impl_function": "verifier_session_admin",
+            "dependances_externes": [],
+            "statut_impl": "complete",
+            "note": "Vérification locale d'une session administrateur.",
+        },
+        "154": {
+            "impl_module": "core.catalog.extension_138_274",
+            "impl_function": "lire_session_admin",
+            "dependances_externes": [],
+            "statut_impl": "complete",
+            "note": "Lecture locale d'une session avec expiration configurable.",
+        },
+        "155": {
+            "impl_module": "core.catalog.extension_138_274",
+            "impl_function": "lire_journal_audit",
+            "dependances_externes": [],
+            "statut_impl": "complete",
+            "note": "Lecture du journal d'audit local.",
+        },
+        "156": {
+            "impl_module": "core.catalog.extension_138_274",
+            "impl_function": "journaliser_evenement_audit",
+            "dependances_externes": [],
+            "statut_impl": "complete",
+            "note": "Journalisation locale d'un événement d'audit.",
+        },
+        "157": {
+            "impl_module": "core.catalog.extension_138_274",
+            "impl_function": "filtrer_journal_audit",
+            "dependances_externes": [],
+            "statut_impl": "complete",
+            "note": "Filtrage local du journal d'audit.",
+        },
+        "158": {
+            "impl_module": "core.catalog.extension_138_274",
+            "impl_function": "exporter_journal_audit",
+            "dependances_externes": [],
+            "statut_impl": "complete",
+            "note": "Export local du journal d'audit administrateur.",
+        },
+    }
+)
+
 # Tranche 2 : extension 138-274, identifiants 140-158 (hors 145, 146, 149 et 150
 # déjà codés). Ces entrées explicites sortent les identifiants de _IDS_REPLI, qui
 # est calculé juste après. _PARTIAL_FALLBACK_RANGES n'est pas modifié.
