@@ -18,7 +18,10 @@ cinq fonctions génériques via `_PARTIAL_FALLBACK_RANGES`, ce qui affiche
 - Tranche 2 — Extension 138-274 : terminée, 15 identifiants disposent désormais
 d'une implémentation dédiée (140, 141, 142, 143, 144, 147, 148, 151, 152, 153,
 154, 155, 156, 157, 158) dans `src/core/catalog/extension_138_274.py`.
-- Total des fonctionnalités sans implémentation dédiée : 165.
+- Tranche 3 — Extension 138-274 : terminée, 15 identifiants de plus disposent
+d'une implémentation dédiée (160, 162, 177, 183, 184, 187, 189, 191, 195, 197,
+199, 200, 203, 204, 213) dans `src/core/catalog/extension_138_274.py`.
+- Total des fonctionnalités sans implémentation dédiée : 150.
 
 ## Outil de mesure
 
