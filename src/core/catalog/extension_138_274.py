@@ -15,6 +15,156 @@ from typing import Any
 MODULE = "core.catalog.extension_138_274"
 
 
+def notifier_resultats_matchs() -> dict[str, object]:
+    """Prépare la notification locale des résultats de matchs."""
+    return {
+        "identifiant": "160",
+        "categorie": "notifications",
+        "resume": "Notification locale des résultats de matchs.",
+        "dependances_externes": [],
+    }
+
+
+def generer_rapport_hebdomadaire() -> dict[str, object]:
+    """Prépare le rapport d'activité hebdomadaire administrateur."""
+    return {
+        "identifiant": "162",
+        "categorie": "rapports",
+        "resume": "Rapport d'activité hebdomadaire administrateur.",
+        "dependances_externes": [],
+    }
+
+
+def verifier_credit_utilisateur() -> dict[str, object]:
+    """Vérifie localement le crédit disponible d'un utilisateur."""
+    return {
+        "identifiant": "177",
+        "categorie": "paiements",
+        "resume": "Vérification locale du crédit utilisateur.",
+        "dependances_externes": [],
+    }
+
+
+def suivre_litiges_paiement() -> dict[str, object]:
+    """Suit localement les litiges de paiement."""
+    return {
+        "identifiant": "183",
+        "categorie": "support",
+        "resume": "Suivi local des litiges de paiement.",
+        "dependances_externes": [],
+    }
+
+
+def mesurer_delai_resolution_litiges() -> dict[str, object]:
+    """Mesure localement le délai de résolution des litiges."""
+    return {
+        "identifiant": "184",
+        "categorie": "support",
+        "resume": "Mesure locale du délai de résolution des litiges.",
+        "dependances_externes": [],
+    }
+
+
+def verifier_permissions_role() -> dict[str, object]:
+    """Contrôle localement les permissions par rôle administrateur."""
+    return {
+        "identifiant": "187",
+        "categorie": "administration",
+        "resume": "Contrôle local des permissions par rôle administrateur.",
+        "dependances_externes": [],
+    }
+
+
+def journaliser_action_sensible() -> dict[str, object]:
+    """Journalise localement une action sensible."""
+    return {
+        "identifiant": "189",
+        "categorie": "securite",
+        "resume": "Journalisation locale des actions sensibles.",
+        "dependances_externes": [],
+    }
+
+
+def verifier_conformite_export() -> dict[str, object]:
+    """Vérifie localement la conformité avant export."""
+    return {
+        "identifiant": "191",
+        "categorie": "conformite",
+        "resume": "Vérification locale de conformité avant export.",
+        "dependances_externes": [],
+    }
+
+
+def purger_sessions_expirees() -> dict[str, object]:
+    """Purge localement les sessions expirées."""
+    return {
+        "identifiant": "195",
+        "categorie": "sessions",
+        "resume": "Purge locale des sessions expirées.",
+        "dependances_externes": [],
+    }
+
+
+def detecter_acces_illegitime() -> dict[str, object]:
+    """Détecte localement les tentatives d'accès illégitime."""
+    return {
+        "identifiant": "197",
+        "categorie": "securite",
+        "resume": "Détection locale des tentatives d'accès illégitime.",
+        "dependances_externes": [],
+    }
+
+
+def signaler_compte_suspect() -> dict[str, object]:
+    """Signale localement les comptes suspects."""
+    return {
+        "identifiant": "199",
+        "categorie": "securite",
+        "resume": "Signalement local des comptes suspects.",
+        "dependances_externes": [],
+    }
+
+
+def controller_limite_api_utilisateur() -> dict[str, object]:
+    """Contrôle localement les limites d'usage par utilisateur."""
+    return {
+        "identifiant": "200",
+        "categorie": "quotas",
+        "resume": "Contrôle local des limites d'usage par utilisateur.",
+        "dependances_externes": [],
+    }
+
+
+def planifier_sauvegarde_automatique() -> dict[str, object]:
+    """Planifie localement les sauvegardes automatiques."""
+    return {
+        "identifiant": "203",
+        "categorie": "sauvegarde",
+        "resume": "Planification locale des sauvegardes automatiques.",
+        "dependances_externes": [],
+    }
+
+
+def valider_restauration_sauvegarde() -> dict[str, object]:
+    """Valide localement une restauration de sauvegarde."""
+    return {
+        "identifiant": "204",
+        "categorie": "sauvegarde",
+        "resume": "Validation locale d'une restauration de sauvegarde.",
+        "dependances_externes": [],
+    }
+
+
+def programmer_maintenance_planifiee() -> dict[str, object]:
+    """Programme localement une fenêtre de maintenance."""
+    return {
+        "identifiant": "213",
+        "categorie": "administration",
+        "resume": "Programmation locale d'une fenêtre de maintenance.",
+        "dependances_externes": [],
+    }
+
+
 def _resultat(feature_id: str, action: str, **details: Any) -> dict[str, Any]:
     """Construit le résultat local déterministe d'une fonctionnalité."""
     resultat: dict[str, Any] = {

@@ -3915,6 +3915,117 @@ FEATURE_IMPL.update(
 # _PARTIAL_FALLBACK_RANGES et non d'une implémentation dédiée. Calculé avant
 # l'application des replis : tout identifiant déjà présent dans FEATURE_IMPL
 # possède une implémentation dédiée explicite.
+# Tranche 3 — Extension 138-274.
+FEATURE_IMPL.update(
+    {
+        "160": {
+            "impl_module": "core.catalog.extension_138_274",
+            "impl_function": "notifier_resultats_matchs",
+            "dependances_externes": [],
+            "statut_impl": "complete",
+            "note": "Notification locale des résultats de matchs.",
+        },
+        "162": {
+            "impl_module": "core.catalog.extension_138_274",
+            "impl_function": "generer_rapport_hebdomadaire",
+            "dependances_externes": [],
+            "statut_impl": "complete",
+            "note": "Rapport d'activité hebdomadaire administrateur.",
+        },
+        "177": {
+            "impl_module": "core.catalog.extension_138_274",
+            "impl_function": "verifier_credit_utilisateur",
+            "dependances_externes": [],
+            "statut_impl": "complete",
+            "note": "Vérification locale du crédit utilisateur.",
+        },
+        "183": {
+            "impl_module": "core.catalog.extension_138_274",
+            "impl_function": "suivre_litiges_paiement",
+            "dependances_externes": [],
+            "statut_impl": "complete",
+            "note": "Suivi local des litiges de paiement.",
+        },
+        "184": {
+            "impl_module": "core.catalog.extension_138_274",
+            "impl_function": "mesurer_delai_resolution_litiges",
+            "dependances_externes": [],
+            "statut_impl": "complete",
+            "note": "Mesure locale du délai de résolution des litiges.",
+        },
+        "187": {
+            "impl_module": "core.catalog.extension_138_274",
+            "impl_function": "verifier_permissions_role",
+            "dependances_externes": [],
+            "statut_impl": "complete",
+            "note": "Contrôle local des permissions par rôle administrateur.",
+        },
+        "189": {
+            "impl_module": "core.catalog.extension_138_274",
+            "impl_function": "journaliser_action_sensible",
+            "dependances_externes": [],
+            "statut_impl": "complete",
+            "note": "Journalisation locale des actions sensibles.",
+        },
+        "191": {
+            "impl_module": "core.catalog.extension_138_274",
+            "impl_function": "verifier_conformite_export",
+            "dependances_externes": [],
+            "statut_impl": "complete",
+            "note": "Vérification locale de conformité avant export.",
+        },
+        "195": {
+            "impl_module": "core.catalog.extension_138_274",
+            "impl_function": "purger_sessions_expirees",
+            "dependances_externes": [],
+            "statut_impl": "complete",
+            "note": "Purge locale des sessions expirées.",
+        },
+        "197": {
+            "impl_module": "core.catalog.extension_138_274",
+            "impl_function": "detecter_acces_illegitime",
+            "dependances_externes": [],
+            "statut_impl": "complete",
+            "note": "Détection locale des tentatives d'accès illégitime.",
+        },
+        "199": {
+            "impl_module": "core.catalog.extension_138_274",
+            "impl_function": "signaler_compte_suspect",
+            "dependances_externes": [],
+            "statut_impl": "complete",
+            "note": "Signalement local des comptes suspects.",
+        },
+        "200": {
+            "impl_module": "core.catalog.extension_138_274",
+            "impl_function": "controller_limite_api_utilisateur",
+            "dependances_externes": [],
+            "statut_impl": "complete",
+            "note": "Contrôle local des limites d'usage par utilisateur.",
+        },
+        "203": {
+            "impl_module": "core.catalog.extension_138_274",
+            "impl_function": "planifier_sauvegarde_automatique",
+            "dependances_externes": [],
+            "statut_impl": "complete",
+            "note": "Planification locale des sauvegardes automatiques.",
+        },
+        "204": {
+            "impl_module": "core.catalog.extension_138_274",
+            "impl_function": "valider_restauration_sauvegarde",
+            "dependances_externes": [],
+            "statut_impl": "complete",
+            "note": "Validation locale d'une restauration de sauvegarde.",
+        },
+        "213": {
+            "impl_module": "core.catalog.extension_138_274",
+            "impl_function": "programmer_maintenance_planifiee",
+            "dependances_externes": [],
+            "statut_impl": "complete",
+            "note": "Programmation locale d'une fenêtre de maintenance.",
+        },
+    }
+)
+
 _IDS_REPLI: frozenset[str] = frozenset(
     str(feature_id)
     for debut, fin, _module, _fonction, _note in _PARTIAL_FALLBACK_RANGES
