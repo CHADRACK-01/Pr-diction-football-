@@ -64,5 +64,11 @@ def test_implementation_dediee_pour_identifiants_deja_codes():
 
 def test_implementation_dediee_pour_identifiant_de_repli():
     statuts = feature_registry.obtenir_statut_global()
-    assert statuts["200"]["implementation_dediee"] is False
-    assert "200" in feature_registry._IDS_REPLI
+    identifiant_repli = sorted(feature_registry._IDS_REPLI, key=int)[0]
+    assert statuts[identifiant_repli]["implementation_dediee"] is False
+    assert identifiant_repli in feature_registry._IDS_REPLI
+
+
+def test_implementation_dediee_pour_identifiant_200():
+    statuts = feature_registry.obtenir_statut_global()
+    assert statuts["200"]["implementation_dediee"] is True
