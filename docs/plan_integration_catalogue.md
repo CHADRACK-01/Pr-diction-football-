@@ -15,13 +15,13 @@ cinq fonctions génériques via `_PARTIAL_FALLBACK_RANGES`, ce qui affiche
 ## Avancement
 
 - Tranche 1 — Socle outillage : terminée.
-- Tranche 2 — Extension 138-274 : terminée, 15 identifiants disposent désormais
-d'une implémentation dédiée (140, 141, 142, 143, 144, 147, 148, 151, 152, 153,
-154, 155, 156, 157, 158) dans `src/core/catalog/extension_138_274.py`.
-- Tranche 3 — Extension 138-274 : terminée, 15 identifiants de plus disposent
-d'une implémentation dédiée (160, 162, 177, 183, 184, 187, 189, 191, 195, 197,
-199, 200, 203, 204, 213) dans `src/core/catalog/extension_138_274.py`.
-- Total des fonctionnalités sans implémentation dédiée : 150.
+- Tranches 2 et 3 — Extension 138-274 : terminées, 30 identifiants de la plage
+  138-274 disposent désormais d'une implémentation dédiée dans
+  `src/core/catalog/extension_138_274.py` : 15 pour la tranche 2 (140, 141, 142,
+  143, 144, 147, 148, 151, 152, 153, 154, 155, 156, 157, 158) et 15 pour la
+  tranche 3 (160, 162, 177, 183, 184, 187, 189, 191, 195, 197, 199, 200, 203,
+  204, 213).
+- Total des fonctionnalités sans implémentation dédiée : 160.
 
 ## Outil de mesure
 
@@ -75,4 +75,4 @@ résoluble et d'un test dédié.
 tranches égale exactement l'ensemble des fonctionnalités sans implémentation
 dédiée, aucune tranche ne dépasse 15 identifiants, chaque identifiant n'apparaît
 qu'une seule fois et `implementation_dediee` reste cohérent pour un identifiant
-codé (2, 5, 41) comme pour un identifiant de repli (200).
+codé (2, 5, 41) comme pour un identifiant de repli (214).
