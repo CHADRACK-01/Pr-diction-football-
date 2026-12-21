@@ -57,8 +57,18 @@ def get_utilisateurs_notifies():
         ).fetchall()
         return [row[0] for row in rows]
     except Exception as exc:
-        log_error("Impossible de récupérer les utilisateurs notifiés", "ACCOUNTS", exception=exc)
-        raise DatabaseError("Impossible de récupérer les utilisateurs notifiés") from exc
+        log_error(
+            "Impossible de récupérer les utilisateurs notifiés",
+            "ACCOUNTS",
+            db_context={
+                "fonction": "get_utilisateurs_notifies",
+                "query": "SELECT user_id FROM utilisateurs WHERE notifications_actives = 1",
+            },
+            exception=exc,
+        )
+        raise DatabaseError(
+            f"Impossible de récupérer les utilisateurs notifiés: {type(exc).__name__}: {exc}"
+        ) from exc
     finally:
         _fermer(conn)
 

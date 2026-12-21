@@ -52,6 +52,27 @@ def test_panne_lors_de_la_lecture_des_destinataires_n_est_pas_liste_vide(monkeyp
         account_notifications.get_utilisateurs_notifies()
 
 
+def test_cause_valueerror_des_destinataires_est_diagnosticable(monkeypatch):
+    from users import account_notifications
+
+    class ConnexionEnPanne:
+        def execute(self, *_args, **_kwargs):
+            raise ValueError("unsupported type")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(account_notifications, "get_connection", ConnexionEnPanne)
+
+    with pytest.raises(DatabaseError) as exc_info:
+        account_notifications.get_utilisateurs_notifies()
+
+    message = str(exc_info.value)
+    assert "ValueError" in message
+    assert "unsupported type" in message
+    assert isinstance(exc_info.value.__cause__, ValueError)
+
+
 def test_erreur_fournisseur_live_est_propagee_pour_reprise(monkeypatch):
     from core.administration import alertes_live
 
