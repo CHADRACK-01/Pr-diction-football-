@@ -60,8 +60,11 @@ def db_fetchall(query, params=None, db_context=None):
         conn = get_connection()
         return conn.execute(query, params or []).fetchall()
     except Exception as exc:
+        ctx.setdefault("cause", repr(exc))
         log_error(message="Échec de lecture SQL (fetchall)", module="DATABASE", db_context=ctx, exception=exc)
-        raise DatabaseError(str(exc)) from exc
+        raise DatabaseError(
+            f"Échec de lecture SQL (fetchall): {type(exc).__name__}: {exc} | query={query} | params={params!r}"
+        ) from exc
     finally:
         _fermer(conn, ctx)
 

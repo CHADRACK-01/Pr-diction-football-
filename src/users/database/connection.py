@@ -17,7 +17,12 @@ def get_connection():
             "TURSO_URL ou TURSO_TOKEN manquant. "
             "Impossible d'établir la connexion à la base."
         )
-    return libsql.connect(database=TURSO_URL, auth_token=TURSO_TOKEN)
+    try:
+        return libsql.connect(database=TURSO_URL, auth_token=TURSO_TOKEN)
+    except ValueError as exc:
+        raise RuntimeError(
+            f"Connexion libSQL refusée ({type(exc).__name__})"
+        ) from exc
 
 
 @contextmanager
