@@ -229,6 +229,8 @@ def _get_h2h(
     Returns:
         Dictionnaire avec victoires_h, nuls, victoires_a, total, ou None.
     """
+    from users.database import DatabaseError
+
     query = """
         SELECT home_team, away_team, fthg, ftag FROM matchs
         WHERE ((home_team = ? AND away_team = ?) OR (home_team = ? AND away_team = ?))
@@ -243,7 +245,12 @@ def _get_h2h(
         # jours strictement antérieurs sont alors certains d'être historiques.
         params.append(avant_date[:10])
     query += " ORDER BY date DESC LIMIT 5"
-    rows = db_fetchall(query, params=params)
+    try:
+        rows = db_fetchall(query, params=params)
+    except DatabaseError:
+        # Panne DB déjà alertée par db_fetchall : le H2H est simplement absent,
+        # sans faire tomber toute la prédiction en « Erreur de calcul ».
+        return None
     if not rows:
         return None
 
@@ -351,6 +358,7 @@ def predire_match_v2(
         contient la clé "erreur" avec un message lisible.
     """
     from config import SEUIL_DIVERGENCE_DC
+    from users.database import DatabaseError
 
     home_team_db = NOMS_EQUIPES_MAPPING.get(home_team, home_team)
     away_team_db = NOMS_EQUIPES_MAPPING.get(away_team, away_team)
@@ -365,11 +373,24 @@ def predire_match_v2(
     if not models:
         return {"erreur": "Modèle IA non chargé. Réessaie dans un instant."}
 
-    feats = (
-        _get_team_features(home_team_db, away_team_db, date_match)
-        if date_match is not None
-        else _get_team_features(home_team_db, away_team_db)
-    )
+    try:
+        feats = (
+            _get_team_features(home_team_db, away_team_db, date_match)
+            if date_match is not None
+            else _get_team_features(home_team_db, away_team_db)
+        )
+    except DatabaseError as e:
+        # Panne DB déjà alertée par db_fetchall : on dégrade proprement avec un
+        # message constant (déduplicable par _doit_envoyer) et sans exposer le
+        # message d'exception.
+        log_error(
+            "Base de données indisponible pour la prédiction",
+            "PREDICTION",
+            extra={"home": home_team, "away": away_team},
+            exception=e,
+        )
+        return {"erreur": "Base de données indisponible. Réessaie dans un instant."}
+
     if not feats:
         return {"erreur": f"Pas assez d'historique pour {home_team} vs {away_team}."}
 
