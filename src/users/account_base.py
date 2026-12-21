@@ -493,10 +493,15 @@ def expirer_premiums():
     Une date_expiration NULL est traitée comme expirée, ce qui est cohérent
     avec est_premium qui renvoie False sans date.
 
-    Retourne le nombre de comptes basculés en 'free'.
+    Retourne le nombre de comptes basculés en 'free'. Lève DatabaseError si au
+    moins une écriture a échoué (rowcount None), afin que la journée ne soit pas
+    marquée comme traitée et que le job soit retenté au cycle suivant.
     """
+    from users.database import DatabaseError
+
     rows = db_fetchall(
-        "SELECT user_id, date_expiration FROM utilisateurs WHERE status = 'premium'"
+        "SELECT user_id, date_expiration FROM utilisateurs WHERE status = 'premium'",
+        db_context={"table": "utilisateurs", "operation": "expiration_premium"},
     )
     if not rows:
         return 0
@@ -511,6 +516,7 @@ def expirer_premiums():
             expires.append((user_id, expiration))
 
     bascules = 0
+    echecs = 0
     for user_id, expiration_lue in expires:
         rowcount = db_execute(
             "UPDATE utilisateurs SET status = 'free', premium_depuis = NULL "
@@ -518,7 +524,9 @@ def expirer_premiums():
             params=[user_id, expiration_lue],
             db_context={"table": "utilisateurs", "operation": "expire_premium"},
         )
-        if rowcount and rowcount > 0:
+        if rowcount is None:
+            echecs += 1
+        elif rowcount > 0:
             bascules += 1
 
     if bascules > 0:
@@ -527,6 +535,12 @@ def expirer_premiums():
             "ACCOUNTS",
             extra={"nb_bascules": bascules},
         )
+
+    if echecs > 0:
+        raise DatabaseError(
+            f"Échec d'écriture lors de l'expiration premium : {echecs} compte(s) non basculé(s)"
+        )
+
     return bascules
 
 
