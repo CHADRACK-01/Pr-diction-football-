@@ -336,13 +336,15 @@ def compter_demandes_en_attente():
 
 def lister_paiements_utilisateur(user_id, limite=50):
     """Retourne un historique borné, composé uniquement de champs existants."""
+    from users.database import colonnes_table
+
     if (isinstance(user_id, bool) or not isinstance(user_id, int) or user_id <= 0
             or isinstance(limite, bool) or not isinstance(limite, int) or not 1 <= limite <= 100):
         return []
     conn = None
     try:
         conn = get_connection()
-        colonnes = {row[1] for row in conn.execute("PRAGMA table_info(paiements_attente)").fetchall()}
+        colonnes = colonnes_table(conn, "paiements_attente")
         champs = ["id", "abonnement", "montant", "statut", "date_demande", "date_validation",
                   "preuve_photo_id", "admin_id"]
         champs.extend(nom for nom in ("operateur", "reference_externe", "numero_expediteur") if nom in colonnes)
