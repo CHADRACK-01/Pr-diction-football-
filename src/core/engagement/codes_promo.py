@@ -24,6 +24,8 @@ def _assurer_table_codes_promo():
     sans effet de bord. Les colonnes ajoutées après coup (migrations) sont
     gérées via ALTER TABLE conditionnel.
     """
+    from users.database import colonnes_table
+
     try:
         conn = get_connection()
         try:
@@ -44,8 +46,7 @@ def _assurer_table_codes_promo():
 
             # Migration : ajouter jours_premium si la table existait déjà sans.
             try:
-                cur = conn.execute("PRAGMA table_info(codes_promo)")
-                colonnes = {row[1] for row in cur.fetchall()}
+                colonnes = colonnes_table(conn, "codes_promo")
                 if "jours_premium" not in colonnes:
                     conn.execute(
                         "ALTER TABLE codes_promo ADD COLUMN jours_premium INTEGER DEFAULT 1"

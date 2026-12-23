@@ -9,6 +9,7 @@ from users.database.maintenance import (
     nettoyer_paiements_anciens,
 )
 from users.database.queries import (
+    colonnes_table,
     db_execute,
     db_fetchall,
     db_fetchone,
@@ -18,6 +19,7 @@ from users.database.queries import (
 )
 
 __all__ = [
+    "colonnes_table",
     "DatabaseError",
     "db_connection",
     "db_execute",
