@@ -59,6 +59,33 @@ _DERNIER_RECAP = time.time()
 # File d'attente pour envois async (évite de bloquer)
 _FILE_ENVOI: deque = deque(maxlen=500)
 
+# Délai de garde par défaut après un refus HTTP 429 lorsque Telegram ne
+# fournit pas d'en-tête Retry-After exploitable (0 = pas de garde).
+_RETRY_APRES_DEFAUT = 0.0
+
+# Dernier délai Retry-After demandé par Telegram (0 si aucun).
+_DERNIER_RETRY_APRES = 0.0
+
+# Condition et worker uniques qui sérialisent les envois Telegram.
+_FILE_ENVOI_COND = threading.Condition()
+_FILE_ENVOI_WORKER = None
+
+
+class _ResultatEnvoi:
+    """Résultat d'un envoi placé dans la file, attendu par l'appelant."""
+
+    def __init__(self) -> None:
+        self._evenement = threading.Event()
+        self.reussi = False
+
+    def definir(self, reussi: bool) -> None:
+        self.reussi = reussi
+        self._evenement.set()
+
+    def attendre(self, timeout: float = 30.0) -> bool:
+        self._evenement.wait(timeout)
+        return self.reussi
+
 
 # =========================================================
 # HELPERS INTERNES
@@ -98,6 +125,53 @@ def _doit_envoyer(hash_cle: str) -> bool:
             _SUPPRIMEES.clear()
 
     return True
+
+
+def _extraire_retry_apres(res) -> float:
+    """Retourne le délai Retry-After demandé par Telegram (secondes)."""
+    try:
+        entete = res.headers.get("Retry-After")
+    except Exception:
+        entete = None
+    if not entete:
+        return _RETRY_APRES_DEFAUT
+    try:
+        return max(0.0, float(entete))
+    except (TypeError, ValueError):
+        return _RETRY_APRES_DEFAUT
+
+
+def _gerer_echec_envoi(hash_cle: str) -> None:
+    """Libère le créneau de déduplication pour pouvoir réessayer l'alerte.
+
+    Un refus HTTP 429 impose un délai de garde (Retry-After) avant de
+    réautoriser l'envoi, afin d'éviter la rafale de tentatives au démarrage.
+    """
+    global _DERNIER_RETRY_APRES
+    retry_apres = _DERNIER_RETRY_APRES
+    _DERNIER_RETRY_APRES = 0.0
+    maintenant = time.time()
+    with _LOCK:
+        if retry_apres > 0:
+            # On re-bloque le hash jusqu'à l'expiration du délai de garde.
+            _DEDUP_CACHE[hash_cle] = maintenant - LOG_DEDUP_WINDOW_SEC + retry_apres
+        else:
+            _DEDUP_CACHE.pop(hash_cle, None)
+
+
+def _boucle_envoi() -> None:
+    """Consomme la file d'envoi : un seul worker sérialise les alertes."""
+    while True:
+        with _FILE_ENVOI_COND:
+            while not _FILE_ENVOI:
+                _FILE_ENVOI_COND.wait()
+            texte, resultat = _FILE_ENVOI.popleft()
+        try:
+            reussi = _envoyer_telegram_sync(texte)
+        except Exception as e:
+            print(f"⚠️ Erreur dans _envoyer_async ({type(e).__name__}).")
+            reussi = False
+        resultat.definir(reussi)
 
 
 def _identifiants_contextuels(user_context: Optional[Dict]) -> list[str]:
@@ -246,11 +320,14 @@ def _get_handler_depuis_stack() -> Optional[str]:
 
 def _envoyer_telegram_sync(texte: str) -> bool:
     """Envoie un message à l'admin (synchrone, avec gestion d'erreur)."""
+    global _DERNIER_RETRY_APRES
     if not TOKEN:
         print("⚠️ TOKEN manquant : impossible d'envoyer l'alerte Telegram.")
+        _DERNIER_RETRY_APRES = 0.0
         return False
     if not ADMIN_ID:
         print("⚠️ ADMIN_ID manquant.")
+        _DERNIER_RETRY_APRES = 0.0
         return False
     try:
         url = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
@@ -264,24 +341,36 @@ def _envoyer_telegram_sync(texte: str) -> bool:
         if res.status_code != 200:
             # Ne PAS logguer via log_error (récursion infinie)
             print(f"⚠️ Telegram a refusé le message (HTTP {res.status_code}).")
+            if res.status_code == 429:
+                _DERNIER_RETRY_APRES = _extraire_retry_apres(res)
+            else:
+                _DERNIER_RETRY_APRES = 0.0
             return False
+        _DERNIER_RETRY_APRES = 0.0
         return True
     except Exception as e:
         # Ne pas afficher {e} : l'exception peut contenir l'URL avec le token du bot
         print(f"⚠️ Impossible d'envoyer l'alerte à l'admin : {type(e).__name__}")
+        _DERNIER_RETRY_APRES = 0.0
         return False
 
 
-def _envoyer_async(texte: str):
-    """Envoie en arrière-plan via un thread daemon."""
-    def _worker():
-        try:
-            _envoyer_telegram_sync(texte)
-        except Exception as e:
-            print(f"⚠️ Erreur dans _envoyer_async ({type(e).__name__}).")
+def _envoyer_async(texte: str) -> bool:
+    """Dépose le message dans la file et renvoie le résultat de l'envoi.
 
-    t = threading.Thread(target=_worker, daemon=True)
-    t.start()
+    Un unique thread worker consomme ``_FILE_ENVOI`` : les envois sont donc
+    sérialisés (plus un thread daemon par alerte) et plafonnés pendant une
+    boucle de redémarrage.
+    """
+    global _FILE_ENVOI_WORKER
+    resultat = _ResultatEnvoi()
+    with _FILE_ENVOI_COND:
+        if _FILE_ENVOI_WORKER is None or not _FILE_ENVOI_WORKER.is_alive():
+            _FILE_ENVOI_WORKER = threading.Thread(target=_boucle_envoi, daemon=True)
+            _FILE_ENVOI_WORKER.start()
+        _FILE_ENVOI.append((texte, resultat))
+        _FILE_ENVOI_COND.notify_all()
+    return resultat.attendre()
 
 
 def _envoyer_recap_supprimees():
@@ -342,7 +431,8 @@ def log_warning(message: str, module: str = "BOT",
         blocs.append(f"\nType d'erreur : <code>{nettoyer_html(type(exception).__name__)}</code>")
 
     texte = "\n".join(blocs)
-    _envoyer_async(texte)
+    if _envoyer_async(texte) is False:
+        _gerer_echec_envoi(hash_cle)
 
 
 def log_error(message: str, module: str = "BOT",
@@ -379,7 +469,8 @@ def log_error(message: str, module: str = "BOT",
         blocs.append(f"\nType d'erreur : <code>{nettoyer_html(type(exception).__name__)}</code>")
 
     texte = "\n".join(blocs)
-    _envoyer_async(texte)
+    if _envoyer_async(texte) is False:
+        _gerer_echec_envoi(hash_cle)
 
 
 def log_critical(message: str, module: str = "BOT",
