@@ -12,7 +12,7 @@ from typing import Any
 
 from core.acces_donnees import verifier_acces_donnees
 from core.utils.anonymisation import masquer_texte
-from users.database import get_connection
+from users.database import colonnes_table, get_connection
 
 VERSION_CONSENTEMENT = "v1"
 
@@ -229,14 +229,14 @@ def effacer_donnees_utilisateur(user_id: int, confirmer: bool = False) -> dict[s
         conn.execute("BEGIN")
         existantes = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
         # Les références de parrainage/codes doivent être dissociées avant la suppression du compte.
-        if "utilisateurs" in existantes and "parrain_id" in {r[1] for r in conn.execute("PRAGMA table_info(utilisateurs)").fetchall()}:
+        if "utilisateurs" in existantes and "parrain_id" in colonnes_table(conn, "utilisateurs"):
             conn.execute("UPDATE utilisateurs SET parrain_id=NULL WHERE parrain_id=?", (user_id,))
-        if "codes_premium" in existantes and "utilise_par" in {r[1] for r in conn.execute("PRAGMA table_info(codes_premium)").fetchall()}:
+        if "codes_premium" in existantes and "utilise_par" in colonnes_table(conn, "codes_premium"):
             conn.execute("UPDATE codes_premium SET utilise_par=NULL WHERE utilise_par=?", (user_id,))
         for table, colonne in TABLES_UTILISATEUR.items():
             if table not in existantes:
                 continue
-            colonnes = {row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+            colonnes = colonnes_table(conn, table)
             if colonne not in colonnes:
                 continue
             curseur = conn.execute(f"DELETE FROM {table} WHERE {colonne} = ?", (user_id,))
@@ -323,9 +323,7 @@ def exporter_donnees_utilisateur(
             if table not in tables:
                 donnees[table] = []
                 continue
-            colonnes_presentes = {
-                row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()
-            }
+            colonnes_presentes = colonnes_table(conn, table)
             if colonne_proprietaire not in colonnes_presentes:
                 raise RuntimeError(f"Schéma incompatible pour {table}")
             projection = [col for col in colonnes_autorisees if col in colonnes_presentes]

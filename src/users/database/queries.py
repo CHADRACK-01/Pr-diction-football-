@@ -1,8 +1,12 @@
 """Helpers SQL standardisés et requêtes strictes."""
 
+import re
+
 from core.utils.logs import log_error, log_warning
 from users.database.connection import get_connection
 from users.database.exceptions import DatabaseError
+
+_NOM_TABLE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 def _fermer(conn, db_context):
@@ -67,6 +71,36 @@ def db_fetchall(query, params=None, db_context=None):
         ) from exc
     finally:
         _fermer(conn, ctx)
+
+
+def colonnes_table(conn, table):
+    """Retourne les colonnes d'une table sans jamais renvoyer un ensemble vide.
+
+    Le driver de production refuse ``PRAGMA table_info``; on interroge donc la
+    fonction table ``pragma_table_info('table')`` puis, en repli, un
+    ``SELECT * ... LIMIT 0`` dont on lit ``cur.description``. Si les deux voies
+    échouent, ``DatabaseError`` est levée : un ensemble vide ferait croire à une
+    colonne absente et annoncerait un effacement RGPD sans suppression réelle.
+    """
+    if not isinstance(table, str) or not _NOM_TABLE_RE.match(table):
+        raise DatabaseError(f"Nom de table invalide: {table!r}")
+    ctx = {"table": table, "operation": "inspect_schema"}
+    try:
+        lignes = conn.execute(f"SELECT name FROM pragma_table_info('{table}')").fetchall()
+        colonnes = {ligne[0] for ligne in lignes}
+        if colonnes:
+            return colonnes
+    except Exception as exc:
+        ctx["cause"] = repr(exc)
+    try:
+        curseur = conn.execute(f"SELECT * FROM {table} LIMIT 0")
+        colonnes = {description[0] for description in curseur.description}
+        if colonnes:
+            return colonnes
+    except Exception as exc:
+        ctx.setdefault("cause", repr(exc))
+    log_error(message="Échec de l'introspection des colonnes", module="DATABASE", db_context=ctx)
+    raise DatabaseError(f"Impossible de lire les colonnes de la table {table}")
 
 
 def db_fetchone_dict(query, params=None, db_context=None):
