@@ -241,15 +241,27 @@ def libelles_boutons_menu() -> frozenset[str]:
 def enregistrer_navigation_handlers(bot) -> None:
     """Enregistre le routeur des rubriques, pages et fonctionnalités du catalogue."""
 
+    def action_executable(action) -> bool:
+        if isinstance(action, str):
+            return True
+        if not isinstance(action, MenuItem):
+            return False
+        if action.catalogue or action.children or action.feature_id:
+            return True
+        return bool(action.command or _COMMANDES_PAR_LIBELLE.get(action.label))
+
     def est_bouton_menu(message):
-        return bool(
-            message.from_user
-            and message.text
-            and (
-                message.text in NAVIGATION_BUTTONS
-                or message.text in _BOUTONS_VISIBLES.get(message.from_user.id, {})
-            )
-        )
+        if not (message.from_user and message.text):
+            return False
+        action = _BOUTONS_VISIBLES.get(message.from_user.id, {}).get(message.text)
+        if action is not None:
+            # Ne capturer que les boutons que ce routeur sait réellement
+            # exécuter : les autres libellés doivent atteindre leurs handlers
+            # dédiés au lieu d'être absorbés sans réponse.
+            return action_executable(action)
+        # Le clavier envoyé peut survivre à un redémarrage du bot : reconnaître
+        # malgré tout les boutons de navigation pour pouvoir y répondre.
+        return message.text in NAVIGATION_BUTTONS
 
     @bot.message_handler(func=est_bouton_menu)
     def traiter_navigation(message):
@@ -257,10 +269,20 @@ def enregistrer_navigation_handlers(bot) -> None:
         texte = message.text
         etat = _ETATS.get(user_id)
         boutons = _BOUTONS_VISIBLES.get(user_id, {})
-        if not etat or texte not in boutons:
+        action = boutons.get(texte)
+        if etat is None:
+            # État perdu (redémarrage) : réafficher le clavier racine au lieu de
+            # laisser l'utilisateur sans réponse ni clavier.
+            markup = creer_clavier_principal(user_id)
+            bot.send_message(message.chat.id, "🏠 Menu principal", reply_markup=markup)
+            return
+        if action is None:
+            # Bouton périmé (page ou clavier précédent) : resynchroniser le
+            # clavier avec le menu courant.
+            markup = _afficher_menu(user_id)
+            bot.send_message(message.chat.id, "🔄 Clavier actualisé", reply_markup=markup)
             return
 
-        action = boutons[texte]
         if action == "home":
             markup = creer_clavier_principal(user_id)
             bot.send_message(message.chat.id, "🏠 Menu principal", reply_markup=markup)
@@ -320,4 +342,5 @@ def enregistrer_navigation_handlers(bot) -> None:
             commande_message = copy(message)
             commande_message.text = commande
             bot.process_new_messages([commande_message])
+
 
