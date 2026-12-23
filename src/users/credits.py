@@ -40,11 +40,18 @@ def _assurer_colonne_statut_credit():
     """Migre les anciennes tables et ne masque pas une panne SQL quelconque."""
     if getattr(_assurer_colonne_statut_credit, "_verifie", False):
         return
-    colonnes = db_fetchall(
-        "PRAGMA table_info(credits_premium)",
-        db_context={"table": "credits_premium", "operation": "inspect_schema"},
-    )
-    if any(colonne[1] == "statut" for colonne in colonnes):
+    from users.database import colonnes_table
+    conn = None
+    try:
+        conn = get_connection()
+        colonnes = colonnes_table(conn, "credits_premium")
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception as close_error:
+                log_error("Fermeture de connexion de crédit impossible", "CREDITS", exception=close_error)
+    if "statut" in colonnes:
         _assurer_colonne_statut_credit._verifie = True
         return
     resultat = db_execute(
@@ -55,11 +62,17 @@ def _assurer_colonne_statut_credit():
     if resultat is None:
         # Le helper historique transforme les erreurs SQL en None. Vérifier
         # explicitement si une autre instance a déjà appliqué la migration.
-        colonnes = db_fetchall(
-            "PRAGMA table_info(credits_premium)",
-            db_context={"table": "credits_premium", "operation": "verify_schema"},
-        )
-        if not any(colonne[1] == "statut" for colonne in colonnes):
+        conn = None
+        try:
+            conn = get_connection()
+            colonnes = colonnes_table(conn, "credits_premium")
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception as close_error:
+                    log_error("Fermeture de connexion de crédit impossible", "CREDITS", exception=close_error)
+        if "statut" not in colonnes:
             raise RuntimeError("Impossible d’ajouter la colonne statut à credits_premium")
     _assurer_colonne_statut_credit._verifie = True
 
