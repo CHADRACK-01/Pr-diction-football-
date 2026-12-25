@@ -29,7 +29,7 @@ def test_catalogue_schema_migrated_on_initialization(monkeypatch):
     conn = sqlite3.connect(":memory:")
     monkeypatch.setattr(maintenance, "get_connection", lambda: KeepOpen(conn))
     maintenance.initialiser_tables()
-    cols = {row[1] for row in conn.execute("PRAGMA table_info(fonctionnalites_actives)")}
+    cols = queries.colonnes_table(conn, "fonctionnalites_actives")
     assert {"feature_id", "actif", "libelle", "categorie", "priorite", "proprietaire", "date_creation", "date_expiration"} <= cols
     assert conn.execute("SELECT name FROM sqlite_master WHERE name='historique_features'").fetchone()
 
