@@ -50,6 +50,9 @@ def _empreinte_code(code: str) -> str:
 # ---------------------------------------------------------------------------
 # 93 - Recherche Utilisateur
 # ---------------------------------------------------------------------------
+from users.database import colonnes_table
+
+
 def rechercher_utilisateur(
     query: str, limite: int = 10, administrateur_id: int | None = None
 ) -> dict[str, Any]:
@@ -72,7 +75,7 @@ def rechercher_utilisateur(
     conn = None
     try:
         conn = get_connection()
-        colonnes_utilisateurs = {row[1] for row in conn.execute("PRAGMA table_info(utilisateurs)").fetchall()}
+        colonnes_utilisateurs = colonnes_table(conn, "utilisateurs")
         recherches = ["lower(COALESCE(username, '')) LIKE ? ESCAPE '\\'", "lower(COALESCE(first_name, '')) LIKE ? ESCAPE '\\'"]
         params: list[Any] = [f"%{escaped}%", f"%{escaped}%"]
         numero_colonne = next(
@@ -94,6 +97,8 @@ def rechercher_utilisateur(
             (*params, int(terme) if terme.isdecimal() else -1, limite),
         ).fetchall()
         colonnes = ("user_id", "username", "first_name", "status", "date_inscription", "date_expiration")
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+        colonnes_pronos = colonnes_table(conn, "resultats_pronostics") if "resultats_pronostics" in tables else set()
         resultats = []
         for ligne in lignes:
             utilisateur = dict(zip(colonnes, ligne, strict=True))
@@ -106,7 +111,6 @@ def rechercher_utilisateur(
                        FROM paiements_attente WHERE user_id = ? ORDER BY id DESC LIMIT 50""", (uid,)
                 ).fetchall()
             ]
-            colonnes_pronos = {row[1] for row in conn.execute("PRAGMA table_info(resultats_pronostics)").fetchall()}
             if "user_id" in colonnes_pronos:
                 utilisateur["historique"]["pronostics"] = [
                     dict(zip(("id", "date_match", "home_team", "away_team", "competition", "pronostic_reco", "score_predit", "score_reel", "est_gagnant", "envoye_le"), row, strict=True))
@@ -116,7 +120,6 @@ def rechercher_utilisateur(
                            FROM resultats_pronostics WHERE user_id = ? ORDER BY id DESC LIMIT 50""", (uid,)
                     ).fetchall()
                 ]
-            tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
             if "credits_premium" in tables:
                 utilisateur["historique"]["credits_premium"] = [
                     dict(zip(("reference", "jours", "source", "date_creation", "statut"), row, strict=True))
@@ -459,7 +462,7 @@ def creer_campagne_codes(nom_campagne: str, quantite: int, reduction_pct: int, a
             id INTEGER PRIMARY KEY AUTOINCREMENT, nom TEXT NOT NULL,
             reduction_pct INTEGER NOT NULL, quantite INTEGER NOT NULL,
             administrateur_id INTEGER, date_creation TEXT DEFAULT CURRENT_TIMESTAMP)""")
-        cols = {r[1] for r in conn.execute("PRAGMA table_info(codes_promo)").fetchall()}
+        cols = colonnes_table(conn, "codes_promo")
         if "jours_premium" not in cols:
             conn.execute("ALTER TABLE codes_promo ADD COLUMN jours_premium INTEGER DEFAULT 1")
         if "campaign_id" not in cols:
@@ -539,7 +542,7 @@ def _assurer_schema_codes_premium(conn) -> None:
         date_creation TEXT DEFAULT CURRENT_TIMESTAMP, date_utilisation TEXT,
         limite_utilisation INTEGER DEFAULT 1, utilisations INTEGER DEFAULT 0,
         date_expiration TEXT, utilisateur_cible INTEGER)""")
-    colonnes = {row[1] for row in conn.execute("PRAGMA table_info(codes_premium)").fetchall()}
+    colonnes = colonnes_table(conn, "codes_premium")
     ajouts = {"limite_utilisation": "INTEGER DEFAULT 1", "utilisations": "INTEGER DEFAULT 0",
               "date_expiration": "TEXT", "utilisateur_cible": "INTEGER"}
     for nom, definition in ajouts.items():
