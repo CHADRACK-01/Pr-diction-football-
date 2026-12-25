@@ -13,7 +13,7 @@ from typing import Any
 _EXCLUS = {".git", ".venv", "venv", "__pycache__", "node_modules", "build", "dist"}
 _OPERATION_SQL = re.compile(
     r"\b(?:ALTER\s+TABLE|CREATE\s+TABLE|DROP\s+TABLE|PRAGMA\s+table_info|"
-    r"ADD\s+COLUMN|DROP\s+COLUMN|CREATE\s+INDEX|DROP\s+INDEX)\b",
+    r"pragma_table_info|ADD\s+COLUMN|DROP\s+COLUMN|CREATE\s+INDEX|DROP\s+INDEX)\b",
     re.IGNORECASE,
 )
 
