@@ -111,42 +111,27 @@ def _creer_table(conn, nom, sql):
         raise RuntimeError(f"Impossible de créer la table obligatoire '{nom}'") from e
 
 
+from users.database.queries import DatabaseError, colonnes_table
+
+
 def _ajouter_colonnes_manquantes(conn, table, colonnes):
     existantes = set()
     try:
-        cur = conn.execute(f"PRAGMA table_info({table})")
-        rows = cur.fetchall()
-        existantes = {row[1] for row in rows}
+        existantes = colonnes_table(conn, table)
         log_info(
             f"PRAGMA OK pour '{table}' : {len(existantes)} colonnes détectées.",
             "DATABASE",
         )
-    except Exception as e:
+    except DatabaseError as e:
         # Certains moteurs (libSQL/Turso distant par exemple) n'exposent pas
-        # PRAGMA : plutôt que d'ALTER « en aveugle » et de remonter un
-        # avertissement, on récupère les colonnes via la description d'un
-        # SELECT sans ligne.
+        # l'introspection : le helper a déjà tenté ses deux voies (fonction
+        # table puis description d'un SELECT). On poursuit avec un ensemble
+        # vide et on laisse l'ALTER révéler les éventuels doublons.
         log_info(
-            f"PRAGMA indisponible pour '{table}' ({type(e).__name__}: {e}), "
-            "détection des colonnes via SELECT.",
+            f"Introspection indisponible pour '{table}' ({type(e).__name__}: {e}), "
+            "ajout avec tolérance des doublons.",
             "DATABASE",
         )
-        try:
-            cur = conn.execute(f"SELECT * FROM {table} LIMIT 0")
-            description = getattr(cur, "description", None) or []
-            existantes = {col[0] for col in description}
-            log_info(
-                f"Colonnes détectées via SELECT pour '{table}' : "
-                f"{len(existantes)}.",
-                "DATABASE",
-            )
-        except Exception as e_sel:
-            log_info(
-                f"Détection des colonnes impossible pour '{table}' "
-                f"({type(e_sel).__name__}: {e_sel}), ajout avec tolérance "
-                "des doublons.",
-                "DATABASE",
-            )
 
     for nom_col, type_col in colonnes.items():
         if nom_col in existantes:

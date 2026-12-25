@@ -23,7 +23,7 @@ class _Connection:
         self.closed = False
 
     def execute(self, query, params=None):
-        if query.startswith("PRAGMA table_info"):
+        if query.startswith("PRAGMA table_info") or "pragma_table_info" in query:
             raise RuntimeError("PRAGMA unavailable")
         if query.startswith("ALTER TABLE"):
             raise self.failure
